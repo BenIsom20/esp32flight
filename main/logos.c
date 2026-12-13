@@ -5,7 +5,9 @@
 
 #include "extra/libs/png/lodepng.h"
 
+#include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -38,8 +40,9 @@ static volatile bool s_fetch_busy;
  * that is no airline at all (SP-xxx and friends) never hits the network.
  * Without the file (older asset sets) every code is assumed fetchable. */
 static char (*s_index)[4];
-static int  s_index_n = -1;   /* -1 = not loaded yet */
+static int  s_index_n;        /* -2 = no index: allow everything */
 
+/* Called once from logos_init(), read-only after that: any task may look */
 static void index_load(void)
 {
     s_index_n = 0;
@@ -71,18 +74,51 @@ static void index_load(void)
 
 static bool index_has(const char *icao)
 {
-    if (s_index_n == -1) {
-        index_load();
-    }
     if (s_index_n < 0) {
         return true;
     }
-    for (int i = 0; i < s_index_n; i++) {
-        if (s_index[i][0] == icao[0] && strcmp(s_index[i], icao) == 0) {
+    /* the file is sorted; this runs for every list row on the render path */
+    int lo = 0, hi = s_index_n - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        int c = strcmp(icao, s_index[mid]);
+        if (c == 0) {
             return true;
+        }
+        if (c < 0) {
+            hi = mid - 1;
+        } else {
+            lo = mid + 1;
         }
     }
     return false;
+}
+
+const char *logos_code(const char *hex, const char *callsign, const char *route_icao)
+{
+    /* US military address block; the callsign does not matter then */
+    unsigned long addr = strtoul(hex, NULL, 16);
+    if (addr >= 0xADF7C8 && addr <= 0xAFFFFF) {
+        return LOGO_US_MIL;
+    }
+    if (route_icao != NULL && strcmp(route_icao, ISOMS_LOGO_CODE) == 0) {
+        return ISOMS_LOGO_CODE;
+    }
+    if (route_icao != NULL && route_icao[0] && index_has(route_icao)) {
+        return route_icao;
+    }
+    /* AAL123 is an airline, the registration CGBMF or N123AB is not */
+    static char prefix[4];   /* LVGL task only, like every caller */
+    if (isalpha((unsigned char)callsign[0]) && isalpha((unsigned char)callsign[1]) &&
+        isalpha((unsigned char)callsign[2]) && isdigit((unsigned char)callsign[3])) {
+        for (int i = 0; i < 3; i++) {
+            prefix[i] = (char)toupper((unsigned char)callsign[i]);
+        }
+        if (index_has(prefix)) {
+            return prefix;
+        }
+    }
+    return LOGO_PRIVATE;
 }
 
 typedef struct {
@@ -115,6 +151,7 @@ esp_err_t logos_init(void)
     size_t total = 0, used = 0;
     esp_spiffs_info("assets", &total, &used);
     ESP_LOGI(TAG, "assets fs: %u/%u KB used", (unsigned)(used / 1024), (unsigned)(total / 1024));
+    index_load();
     return ESP_OK;
 }
 
@@ -140,7 +177,6 @@ static void logo_load_one(const char *icao);
 static int cache_evictable_slot(void);
 static uint8_t *png_to_bitmap(const uint8_t *png, size_t len,
                               unsigned *w, unsigned *h);
-static bool index_has(const char *icao);
 
 /* ICAOs whose flash probe already missed this boot: a SPIFFS open() that
  * misses scans the whole object table (~100s of ms on a big partition),

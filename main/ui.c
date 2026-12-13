@@ -825,6 +825,13 @@ static const char *airline_code(const aircraft_t *ac, const route_info_t *rt)
     return NULL;
 }
 
+/* What to draw for it: the airline, or one of our own emblems */
+static const char *emblem_code(const aircraft_t *ac, const route_info_t *rt)
+{
+    return logos_code(ac->hex, ac->callsign,
+                      rt != NULL && rt->callsign[0] && rt->valid ? rt->airline_icao : NULL);
+}
+
 static void map_click_cb(lv_event_t *e)
 {
     if (have_selection()) {
@@ -1755,8 +1762,7 @@ static void render_map_panel(void)
         lv_label_set_text(s_mb_type, ac->type_desc[0] ? ac->type_desc : ac->type_icao);
     }
 
-    const char *code = airline_code(ac, rt);
-    const lv_img_dsc_t *logo = code ? logos_get(code) : NULL;
+    const lv_img_dsc_t *logo = logos_get(emblem_code(ac, rt));
     if (logo != NULL) {
         lv_img_set_src(s_mb_logo, logo);
         lv_obj_clear_flag(s_mb_logo, LV_OBJ_FLAG_HIDDEN);
@@ -3460,7 +3466,9 @@ static void render_radar_panel(void)
             }
             flight_card_update(&s_radar_card,
                                ext_ac->callsign[0] ? ext_ac->callsign : ext_ac->hex,
-                               airline, ext_ac->type_icao, lcode, ert,
+                               airline, ext_ac->type_icao,
+                               logos_code(ext_ac->hex, ext_ac->callsign,
+                                          ert != NULL ? ert->airline_icao : NULL), ert,
                                ext_ac->lat, ext_ac->lon, true,
                                ext_ac->alt_ft, ext_ac->ground,
                                ext_ac->gs_kts, ext_ac->dist_nm);
@@ -3469,7 +3477,7 @@ static void render_radar_panel(void)
             const route_info_t *srt = s_shown[s_selected].route.callsign[0] &&
                                       s_shown[s_selected].route.valid
                                           ? &s_shown[s_selected].route : NULL;
-            const char *lcode = airline_code(selac, &s_shown[s_selected].route);
+            const char *lcode = emblem_code(selac, &s_shown[s_selected].route);
             const char *tstr = selac->type_desc[0] ? selac->type_desc : selac->type_icao;
             flight_card_update(&s_radar_card,
                                selac->callsign[0] ? selac->callsign : selac->hex,
@@ -4062,7 +4070,9 @@ static void render_ambient(void)
                 }
                 flight_card_update(&s_amb_card,
                                    at->callsign[0] ? at->callsign : at->hex,
-                                   airline, tstr, lcode, rt,
+                                   airline, tstr,
+                                   logos_code(at->hex, at->callsign,
+                                              rt != NULL ? rt->airline_icao : NULL), rt,
                                    at->lat, at->lon, true,
                                    at->alt_ft, at->ground, at->gs_kts, at->dist_nm);
                 lv_obj_clear_flag(s_amb_card.box, LV_OBJ_FLAG_HIDDEN);
@@ -5802,7 +5812,7 @@ static void render_detail(void)
 
     /* Logo or fallback badge with airline ICAO */
     const char *code = airline_code(ac, rt);
-    const lv_img_dsc_t *logo = code ? logos_get(code) : NULL;
+    const lv_img_dsc_t *logo = logos_get(emblem_code(ac, rt));
     s_det_had_logo = logo != NULL;
     if (logo != NULL) {
         lv_img_set_src(s_logo_img, logo);
@@ -6194,8 +6204,8 @@ static void render_list_rows(void)
             }
 
             lv_obj_t *logo_img = lv_obj_get_child(row, 4);
-            const char *code = airline_code(ac, &s_shown[s_row_plane_idx[i]].route);
-            const lv_img_dsc_t *logo = code ? logos_get(code) : NULL;
+            const lv_img_dsc_t *logo =
+                logos_get(emblem_code(ac, &s_shown[s_row_plane_idx[i]].route));
             if (logo != NULL) {
                 lv_img_set_src(logo_img, logo);
                 lv_obj_clear_flag(logo_img, LV_OBJ_FLAG_HIDDEN);
