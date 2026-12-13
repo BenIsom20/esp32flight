@@ -3832,9 +3832,6 @@ static void render_ambient(void)
         render_retro_panel();
         return;
     }
-    if (ui_slides_cover()) {
-        return;   /* photos on the whole screen; drawn again when they go */
-    }
     /* tile fetch failed or was partial (offline blip): retry every 20 s
      * until the view is complete. With the rain overlay on, a complete
      * view also recomposes every 10 minutes (the retro scope's cadence):
@@ -4313,7 +4310,7 @@ static void amb_show(void)
     if (s_amb != NULL) {
         return;
     }
-    idle_mode_t slides = (idle_mode_t)settings_get()->idle_mode;
+    idle_mode_t slides = settings_get()->idle_mode ? IDLE_SPLIT : IDLE_MAP;
     s_amb_retro = settings_get()->amb_style == 1 && s_retro_panel != NULL && slides == IDLE_MAP;
     if (s_amb_retro) {
         /* CRT bezel: black screen, the retro scope centered on it */
@@ -5483,7 +5480,7 @@ static void motion_tick_cb(lv_timer_t *timer)
 
     /* 1) Ambient map overlay */
     if (s_amb != NULL) {
-        if (s_amb_retro || ui_slides_cover() || (!s_amb_view_ok && s_home_ok)) {
+        if (s_amb_retro || (!s_amb_view_ok && s_home_ok)) {
             return;
         }
         for (int i = 0; i < s_all_count && i < MAX_AIRCRAFT; i++) {

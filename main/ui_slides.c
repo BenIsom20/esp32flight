@@ -17,11 +17,8 @@
 
 static const char *TAG = "slides";
 
-#define STEP_MS      100              /* every step draws the whole photo again */
-#define HOLD_MS      3000             /* at rest at both ends of the way */
-#define DWELL_MIN_MS 10000
-#define PAN_PX_S     16               /* one or two pixels per step */
-#define TURN_MS      (15 * 60 * 1000) /* IDLE_TURNS: the map between two rounds */
+#define STEP_MS      100
+#define DWELL_MS     10000            /* each photo stays this long */
 #define EMPTY_MS     (30 * 1000)      /* nothing to show: look again */
 #define PSRAM_SPARE  (768 * 1024)     /* left for map tiles and downloads */
 
@@ -36,7 +33,6 @@ typedef struct {
     lv_obj_t     *img;                /* NULL: nobody looks at this place */
     uint32_t      no;                 /* the flight wanted */
     int           w, h;
-    bool          cover;              /* fill the box, else fit into it */
     load_t        state;
     lv_img_dsc_t  dsc;
     uint8_t      *px;
@@ -57,17 +53,11 @@ static void view_free(view_t *v)
     v->px = NULL;
 }
 
-/* Size on the screen. Covering pictures are cut off at one and a quarter
- * screens of pixels, which is what a 4:3 photo needs in either direction. */
+/* Size on the screen: the whole picture, fitted into the box. Its memory is
+ * width x height x 2, so filling a box and cutting off the rest costs too much. */
 static void view_size(const view_t *v, int iw, int ih, int *tw, int *th)
 {
-    float kx = (float)v->w / iw, ky = (float)v->h / ih;
-    float k = v->cover ? fmaxf(kx, ky) : fminf(kx, ky);
-    if (v->cover) {
-        k = fminf(k, LV_HOR_RES * 1.25f / iw);
-        k = fminf(k, LV_VER_RES * 1.6667f / ih);
-        k = fminf(k, sqrtf(LV_HOR_RES * 1.25f * LV_VER_RES / ((float)iw * ih)));
-    }
+    float k = fminf((float)v->w / iw, (float)v->h / ih);
     *tw = (int)(iw * k + 0.5f);
     *th = (int)(ih * k + 0.5f);
     *tw = *tw < 1 ? 1 : *tw;
@@ -99,6 +89,11 @@ static void load_view(view_t *v)
         px = jpeg_decode_scaled(jpg, len, tw, th);
     }
     free(jpg);
+    if (px == NULL) {
+        ESP_LOGW(TAG, "PSRAM free %u, largest block %u",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+    }
     ESP_LOGI(TAG, "photo %u: %s, %dx%d, %d ms", (unsigned)want.no, px ? "ok" : "FAILED", tw, th,
              (int)((esp_timer_get_time() - t0) / 1000));
 
@@ -163,7 +158,7 @@ static void view_gone_cb(lv_event_t *e)
 }
 
 /* an empty place in a clipping box, for one picture */
-static lv_obj_t *view_new(view_t *v, lv_obj_t *parent, int x, int y, int w, int h, bool cover)
+static lv_obj_t *view_new(view_t *v, lv_obj_t *parent, int x, int y, int w, int h)
 {
     lv_obj_t *box = lv_obj_create(parent);
     lv_obj_set_size(box, w, h);
@@ -179,7 +174,6 @@ static lv_obj_t *view_new(view_t *v, lv_obj_t *parent, int x, int y, int w, int 
     memset(v, 0, sizeof(*v));
     v->w = w;
     v->h = h;
-    v->cover = cover;
     v->img = lv_img_create(box);
     lv_obj_add_flag(v->img, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_event_cb(v->img, view_gone_cb, LV_EVENT_DELETE, v);
@@ -277,7 +271,7 @@ lv_obj_t *ui_slides_heart(lv_obj_t *parent, const isoms_flight_t *f)
 
 void ui_slides_photo(lv_obj_t *parent, uint32_t no, int x, int y, int w, int h)
 {
-    lv_obj_t *box = view_new(&s_page, parent, x, y, w, h, false);
+    lv_obj_t *box = view_new(&s_page, parent, x, y, w, h);
     lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
     view_want(&s_page, no);
 }
@@ -286,7 +280,6 @@ void ui_slides_photo(lv_obj_t *parent, uint32_t no, int x, int y, int w, int h)
 
 static lv_obj_t   *s_pane, *s_text, *s_from, *s_heart;
 static lv_timer_t *s_timer;
-static idle_mode_t s_mode;
 static void      (*s_changed)(void);
 static bool        s_loading;         /* the next photo is on its way */
 static uint32_t    s_cur;             /* shown or asked for last, 0 = start of a round */
@@ -294,8 +287,6 @@ static uint32_t    s_seen;            /* the one on the screen */
 static int         s_round_n;         /* shown in this round */
 static int64_t     s_resume_ms;       /* pane hidden: when to begin a round */
 static int64_t     s_since_ms;
-static int         s_pan_x, s_pan_y;  /* way to go, at most one is not 0 */
-static bool        s_back;            /* one photo alone goes to and fro */
 
 static int64_t now_ms(void)
 {
@@ -307,14 +298,9 @@ static bool pane_visible(void)
     return s_pane != NULL && !lv_obj_has_flag(s_pane, LV_OBJ_FLAG_HIDDEN);
 }
 
-bool ui_slides_cover(void)
-{
-    return s_mode != IDLE_SPLIT && pane_visible();
-}
-
 int ui_slides_map_shift(void)
 {
-    return s_mode == IDLE_SPLIT && pane_visible() ? LV_HOR_RES / 4 : 0;
+    return pane_visible() ? LV_HOR_RES / 4 : 0;
 }
 
 static void pane_show(bool show)
@@ -332,61 +318,43 @@ static void pane_show(bool show)
     s_changed();
 }
 
-/* p: 0 at the start of the way, 1 at its end */
-static void pan_to(float p)
+/* the words, the strip behind them and the heart */
+static void words_show(bool show)
 {
-    if (s_back) {
-        p = 1.0f - p;
-    }
-    lv_coord_t x = lv_obj_get_style_x(s_show.img, 0), y = lv_obj_get_style_y(s_show.img, 0);
-    lv_coord_t nx = s_pan_x ? (lv_coord_t)(-p * s_pan_x) : x;
-    lv_coord_t ny = s_pan_y ? (lv_coord_t)(-p * s_pan_y) : y;
-    if (nx != x || ny != y) {
-        lv_obj_set_pos(s_show.img, nx, ny);
+    for (uint32_t i = 1; i < lv_obj_get_child_cnt(s_pane); i++) {   /* 0 is the photo */
+        lv_obj_t *o = lv_obj_get_child(s_pane, i);
+        if (show) {
+            lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+        }
     }
 }
 
 static void present(const isoms_flight_t *f)
 {
-    const int w = s_show.w, h = s_show.h, tw = s_show.dsc.header.w, th = s_show.dsc.header.h;
+    const int w = s_show.w, h = s_show.h;
     const int edge = UISX(12), heart = UISX(64);
-    /* a portrait photo leaves a column for the words, else they go on top */
-    bool column = w - tw >= w / 5;
-    s_pan_x = tw > w ? tw - w : 0;
-    s_pan_y = th > h ? th - h : 0;
-    s_back = f->no == s_seen && !s_back;
-    lv_obj_set_pos(s_show.img, column || s_pan_x ? 0 : (w - tw) / 2, s_pan_y ? 0 : (h - th) / 2);
-    pan_to(0);
 
     char *text = isoms_text(f->no);
     const char *words = text != NULL ? text : "";
-    int bw = column ? w - tw - 2 * edge : w - 2 * edge - heart;
-    int lines = column ? 10 : 3;
+    int bw = w - 2 * edge - heart;
     lv_point_t sz;
     lv_txt_get_size(&sz, words, F_20, 0, UISY(4), bw, LV_TEXT_FLAG_NONE);
     int line_h = lv_font_get_line_height(F_20) + UISY(4);
-    int bh = words[0] == '\0' ? 0 : sz.y > lines * line_h ? lines * line_h : sz.y;
+    int bh = words[0] == '\0' ? 0 : sz.y > 3 * line_h ? 3 * line_h : sz.y;
     lv_label_set_text(s_text, words);
     free(text);
     lv_obj_set_size(s_text, bw, bh);
     lv_label_set_text_fmt(s_from, "from %s", f->sender);
-    if (column) {
-        lv_obj_set_pos(s_text, tw + edge, UISY(70));
-        lv_obj_set_pos(s_from, tw + edge, UISY(70) + bh + (bh ? UISY(10) : 0));
-    } else {
-        int y = h - edge - lv_font_get_line_height(F_16);
-        lv_obj_set_pos(s_from, edge, y);
-        lv_obj_set_pos(s_text, edge, y - bh - UISY(4));
-    }
+    int y = h - edge - lv_font_get_line_height(F_16);
+    lv_obj_set_pos(s_from, edge, y);
+    lv_obj_set_pos(s_text, edge, y - bh - UISY(4));
     lv_obj_t *strip = lv_obj_get_child(s_pane, 1);
-    if (column) {
-        lv_obj_add_flag(strip, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        int top = h - edge - lv_font_get_line_height(F_16) - bh - UISY(14);
-        lv_obj_set_pos(strip, 0, top);
-        lv_obj_set_size(strip, w, h - top);
-        lv_obj_clear_flag(strip, LV_OBJ_FLAG_HIDDEN);
-    }
+    int top = y - bh - UISY(14);
+    lv_obj_set_pos(strip, 0, top);
+    lv_obj_set_size(strip, w, h - top);
+    words_show(true);
     heart_set(s_heart, f);
     s_seen = f->no;
     s_since_ms = now_ms();
@@ -405,6 +373,10 @@ static void next_photo(void)
             return;
         }
         s_loading = true;
+        /* cut to black: the old photo goes before the next one is decoded */
+        view_free(&s_show);
+        words_show(false);
+        s_seen = 0;
         view_want(&s_show, f.no);
         return;
     }
@@ -412,11 +384,11 @@ static void next_photo(void)
     bool any = s_round_n > 0;
     s_cur = 0;
     s_round_n = 0;
-    if (any && s_mode != IDLE_TURNS) {
+    if (any) {
         return;                       /* the next step begins again */
     }
     pane_show(false);
-    s_resume_ms = now_ms() + (any ? TURN_MS : EMPTY_MS);
+    s_resume_ms = now_ms() + EMPTY_MS;
 }
 
 static void step_cb(lv_timer_t *t)
@@ -444,17 +416,7 @@ static void step_cb(lv_timer_t *t)
         }
         return;
     }
-    int way = s_pan_x + s_pan_y;
-    int pan_ms = way * 1000 / PAN_PX_S;
-    if (pan_ms < DWELL_MIN_MS - 2 * HOLD_MS) {
-        pan_ms = DWELL_MIN_MS - 2 * HOLD_MS;
-    }
-    int el = (int)(now - s_since_ms);
-    if (way > 0 && s_show.px != NULL) {
-        float p = (float)(el - HOLD_MS) / pan_ms;
-        pan_to(p < 0 ? 0 : p > 1 ? 1 : p);
-    }
-    if (el >= pan_ms + 2 * HOLD_MS) {
+    if (now - s_since_ms >= DWELL_MS) {
         next_photo();
     }
 }
@@ -478,18 +440,16 @@ static lv_obj_t *pane_label(const lv_font_t *font, uint32_t color)
 
 void ui_slides_start(lv_obj_t *parent, idle_mode_t mode, void (*changed)(void))
 {
-    if (mode == IDLE_MAP || s_pane != NULL) {
+    if (mode != IDLE_SPLIT || s_pane != NULL) {
         return;
     }
-    s_mode = mode;
     s_changed = changed;
     s_loading = false;
     s_cur = s_seen = 0;
     s_round_n = 0;
-    s_resume_ms = now_ms() + (mode == IDLE_TURNS ? TURN_MS : 0);
+    s_resume_ms = now_ms();
 
-    int w = mode == IDLE_SPLIT ? LV_HOR_RES / 2 : LV_HOR_RES;
-    s_pane = view_new(&s_show, parent, 0, 0, w, LV_VER_RES, true);
+    s_pane = view_new(&s_show, parent, 0, 0, LV_HOR_RES / 2, LV_VER_RES);
     lv_obj_add_flag(s_pane, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_EVENT_BUBBLE);
     lv_obj_add_event_cb(s_pane, pane_gone_cb, LV_EVENT_DELETE, NULL);
 

@@ -94,7 +94,8 @@ typedef struct {
     char    tg_token[64];     /* Telegram bot token, empty = family messages off */
     char    tg_senders[256];  /* approved senders: "123456=Mom, 654321=Dad" */
     char    isoms_from[24];   /* "lat, lon" of Isoms International, empty = made up */
-    uint8_t idle_mode;        /* idle screen: map, family photos, both, in turns (idle_mode_t) */
+    uint8_t idle_mode;        /* idle screen: 0 = map, 1 = half photos, half map (idle_mode_t) */
+    uint8_t photo_flight_min; /* minutes a family photo takes to land */
 } settings_t;
 
 /* Load from NVS (menuconfig values as first-boot defaults). Call once at

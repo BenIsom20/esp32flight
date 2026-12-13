@@ -11,9 +11,7 @@
 
 typedef enum {
     IDLE_MAP,        /* no photos */
-    IDLE_PHOTOS,
     IDLE_SPLIT,      /* photos on the left half, map on the right */
-    IDLE_TURNS,      /* a quarter of an hour of map, then every photo once */
 } idle_mode_t;
 
 /* Start the slideshow on top of the map in the idle screen; it ends when the
@@ -21,7 +19,6 @@ typedef enum {
  * weather) stays visible on the photos. changed() is called when the photos
  * appear or go; without any photo the map stays. */
 void ui_slides_start(lv_obj_t *parent, idle_mode_t mode, void (*changed)(void));
-bool ui_slides_cover(void);       /* the whole screen: no need to draw the map */
 int  ui_slides_map_shift(void);   /* pixels the map has to move to the right */
 
 /* The photo of a flight, fitted into the box */

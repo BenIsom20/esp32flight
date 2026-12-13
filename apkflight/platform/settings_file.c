@@ -14,8 +14,8 @@
 #define SETTINGS_PATH "/assets/settings.bin"
 #define SETTINGS_MAGIC 0x414B4631u   /* "AKF1" */
 /* 9: fields left the middle of the struct, so older files cannot be read;
- * 10: idle_mode at the end */
-#define SETTINGS_VER   10
+ * 10: idle_mode at the end; 11: photo_flight_min */
+#define SETTINGS_VER   11
 
 static settings_t s_settings;
 
@@ -41,6 +41,7 @@ static void set_defaults(void)
     s_settings.show_classes = FCLS_ALL_MASK;
     s_settings.rain_overlay = false;
     s_settings.amb_style = 0;
+    s_settings.photo_flight_min = 15;
     s_settings.fa_limit = FA_DEFAULT_MONTHLY;
     s_settings.amb_from_min = 22 * 60;
     s_settings.amb_to_min = 7 * 60;
@@ -68,6 +69,8 @@ void settings_load(void)
         settings_t tmp;
         if (ver == SETTINGS_VER && fread(&tmp, sizeof(tmp), 1, f) == 1) {
             s_settings = tmp;
+        } else if (ver == 10 && fread(&tmp, offsetof(settings_t, photo_flight_min), 1, f) == 1) {
+            memcpy(&s_settings, &tmp, offsetof(settings_t, photo_flight_min));
         } else if (ver == 9 && fread(&tmp, offsetof(settings_t, idle_mode), 1, f) == 1) {
             memcpy(&s_settings, &tmp, offsetof(settings_t, idle_mode));
         }

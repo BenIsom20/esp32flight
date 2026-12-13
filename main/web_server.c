@@ -324,8 +324,10 @@ static const char INDEX_HTML[] =
 "<div class='help'>The detail view follows whichever aircraft is closest. A tap on another one shows it for 30 s.</div></div>"
 "<div><label>Map screensaver after (minutes, 0 = off)</label><input id='c_ambient_idle_min' type='number'>"
 "<div class='help'>Full-screen map of your area after this many idle minutes. Tap to return.</div></div>"
-"<div><label>Family photos on the idle screen</label><select id='c_idle_mode'><option value='0'>off, map only (default)</option><option value='1'>photos only</option><option value='2'>photos left, map right</option><option value='3'>in turns: 15 min map, then every photo once</option></select>"
+"<div><label>Family photos on the idle screen</label><select id='c_idle_mode'><option value='0'>off, map only (default)</option><option value='1'>photos left, map right</option></select>"
 "<div class='help'>Photos the family sends to the bot, once their flight has been opened. The heart on a photo keeps it when room is made for new ones.</div></div>"
+"<div><label>Photo flight time (minutes)</label><input id='c_photo_flight_min' type='number' min='1' max='60'>"
+"<div class='help'>How long a new photo takes to land. Normally 15; set 1 to test.</div></div>"
 "<div><label>Screensaver schedule</label><select id='c_amb_sched'><option value='0'>any time (default)</option><option value='1'>only between the hours below</option></select>"
 "<div class='help'>Outside these hours the radar stays up, and the screensaver closes when the window ends.</div></div>"
 "<div><label>Screensaver from</label><input id='c_amb_from' type='time'></div>"
@@ -659,6 +661,7 @@ static const char INDEX_HTML[] =
 "c.clock_12h=document.getElementById('c_clock_12h').value==='1';"
 "c.brightness_ctl=document.getElementById('c_brightness_ctl').value==='1';"
 "c.brightness=Math.min(100,Math.max(5,+document.getElementById('c_brightness').value||100));"
+"c.photo_flight_min=+document.getElementById('c_photo_flight_min').value||15;"
 "c.input_map=inSerialize();"
 "{const lv=document.getElementById('c_local_adsb_use').value;c.local_adsb_use=lv!=='0';c.local_merge=lv==='2';}"
 "['taf','iss','sonde','airspace'].forEach(k=>c[k+'_enabled']=document.getElementById('c_'+k+'_enabled').value==='1');"
@@ -827,6 +830,7 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddStringToObject(root, "apl_key", c->apl_key);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     cJSON_AddNumberToObject(root, "idle_mode", c->idle_mode);
+    cJSON_AddNumberToObject(root, "photo_flight_min", c->photo_flight_min);
     {
         int used, limit;
         faflight_usage(&used, &limit);
@@ -960,6 +964,7 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddStringToObject(root, "apl_key", c->apl_key);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     cJSON_AddNumberToObject(root, "idle_mode", c->idle_mode);
+    cJSON_AddNumberToObject(root, "photo_flight_min", c->photo_flight_min);
     cJSON_AddNumberToObject(root, "fa_limit", c->fa_limit);
     cJSON_AddBoolToObject(root, "pin_nearest", c->pin_nearest);
     cJSON_AddBoolToObject(root, "view_enabled", c->view_enabled);
@@ -1119,7 +1124,10 @@ static esp_err_t config_post(httpd_req_t *req)
         c->amb_style = j->valueint == 1 ? 1 : 0;
     }
     if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "idle_mode")))) {
-        c->idle_mode = j->valueint >= 0 && j->valueint <= 3 ? (uint8_t)j->valueint : 0;
+        c->idle_mode = j->valueint != 0;
+    }
+    if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "photo_flight_min")))) {
+        c->photo_flight_min = j->valueint >= 1 && j->valueint <= 60 ? (uint8_t)j->valueint : 15;
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "hide_ground")))) {
         c->hide_ground = cJSON_IsTrue(j);

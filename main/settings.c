@@ -73,6 +73,7 @@ void settings_load(void)
     s_settings.tg_senders[0] = '\0';
     s_settings.isoms_from[0] = '\0';
     s_settings.idle_mode = 0;
+    s_settings.photo_flight_min = 15;
     s_settings.metric_units = false;
     s_settings.metar_decoded = false;
     s_settings.follow_mode = false;
@@ -284,7 +285,10 @@ void settings_load(void)
     get_str(h, "tgsenders", s_settings.tg_senders, sizeof(s_settings.tg_senders));
     get_str(h, "isomsfrom", s_settings.isoms_from, sizeof(s_settings.isoms_from));
     if (nvs_get_u8(h, "idlemode", &b8) == ESP_OK) {
-        s_settings.idle_mode = b8 <= 3 ? b8 : 0;
+        s_settings.idle_mode = b8 != 0;   /* older photo modes: half and half */
+    }
+    if (nvs_get_u8(h, "photomin", &b8) == ESP_OK && b8 >= 1 && b8 <= 60) {
+        s_settings.photo_flight_min = b8;
     }
     if (nvs_get_u8(h, "metric", &b8) == ESP_OK) {
         s_settings.metric_units = b8 != 0;
@@ -425,6 +429,7 @@ esp_err_t settings_save(void)
     nvs_set_str(h, "tgsenders", s_settings.tg_senders);
     nvs_set_str(h, "isomsfrom", s_settings.isoms_from);
     nvs_set_u8(h, "idlemode", s_settings.idle_mode);
+    nvs_set_u8(h, "photomin", s_settings.photo_flight_min);
     nvs_set_u8(h, "metric", s_settings.metric_units ? 1 : 0);
     nvs_set_u8(h, "mdec", s_settings.metar_decoded ? 1 : 0);
     nvs_set_u8(h, "follow", s_settings.follow_mode ? 1 : 0);

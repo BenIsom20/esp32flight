@@ -283,7 +283,7 @@ static bool take_message(int64_t update_id, const cJSON *m)
     if (pic) {
         t = album_caption(m, t);
     }
-    int32_t dur = ISOMS_FLIGHT_S;
+    int32_t dur = pic ? settings_get()->photo_flight_min * 60 : ISOMS_FLIGHT_S;
     if (strcspn(t, " \n@") == 7 && strncmp(t, "/urgent", 7) == 0) {
         t += strcspn(t, " \n");
         dur = ISOMS_URGENT_S;
