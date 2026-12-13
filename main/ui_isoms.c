@@ -16,6 +16,7 @@
 #include "tz.h"
 #include "ui.h"
 #include "ui_settings.h"
+#include "ui_slides.h"
 
 #define LOGO_PX 90             /* the size of the airline logos */
 
@@ -369,9 +370,16 @@ void ui_isoms_show_message(uint32_t no)
     snprintf(sub, sizeof(sub), "departed %s", when);
     ov_new(title, sub, true);
 
+    const int page_h = LV_VER_RES - HEAD_H - UISY(22);
+    int left = UISX(14);
+    if (f.photo) {
+        ui_slides_photo(s_ov, no, left, HEAD_H + UISY(8), UISX(440), page_h);
+        left += UISX(452);
+        lv_obj_align(ui_slides_heart(s_ov, &f), LV_ALIGN_TOP_RIGHT, -UISX(218), UISY(8));
+    }
     lv_obj_t *card = lv_obj_create(s_ov);
-    lv_obj_set_size(card, LV_HOR_RES - UISX(28), LV_VER_RES - HEAD_H - UISY(22));
-    lv_obj_set_pos(card, UISX(14), HEAD_H + UISY(8));
+    lv_obj_set_size(card, LV_HOR_RES - left - UISX(14), page_h);
+    lv_obj_set_pos(card, left, HEAD_H + UISY(8));
     lv_obj_set_style_bg_color(card, COL_PANEL, 0);
     lv_obj_set_style_border_width(card, 2, 0);
     lv_obj_set_style_border_color(card, COL_GOLD, 0);
@@ -387,7 +395,8 @@ void ui_isoms_show_message(uint32_t no)
     lv_label_set_long_mode(body, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_line_space(body, UISY(6), 0);
     lv_obj_set_pos(body, 0, UISY(40));
-    lv_label_set_text(body, text);
+    lv_label_set_text(body, text[0] != '\0' || f.photo
+                                ? text : "The photo has made room for newer ones.");
     free(text);
 }
 
@@ -450,6 +459,10 @@ void ui_isoms_open_logbook(void)
         lv_obj_align(label(row, F_20, waiting ? COL_GOLD : COL_TEXT, buf),
                      LV_ALIGN_LEFT_MID, UISX(14), 0);
         lv_obj_align(label(row, F_20, COL_TEXT, f->sender), LV_ALIGN_LEFT_MID, UISX(170), 0);
+        if (f->photo) {
+            lv_obj_align(label(row, F_16, f->fav ? lv_color_hex(0xff4d6d) : COL_DIM,
+                               LV_SYMBOL_IMAGE), LV_ALIGN_LEFT_MID, UISX(385), 0);
+        }
         when_text(f->dep, buf, sizeof(buf));
         lv_obj_align(label(row, F_16, COL_DIM, buf), LV_ALIGN_LEFT_MID, UISX(420), 0);
         lv_obj_align(label(row, F_16, waiting ? COL_GOLD : COL_DIM,

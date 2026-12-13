@@ -67,6 +67,7 @@ idf_component_register(
         "ui_settings.c"
         "ui_map.c"
         "ui_photo.c"
+        "ui_slides.c"
         "web_server.c"
         "font_pl_8.c"
         "font_pl_10.c"

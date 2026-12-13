@@ -1,5 +1,6 @@
 #include "isoms.h"
 
+#include <dirent.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +10,7 @@
 #include <unistd.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_spiffs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -34,6 +36,10 @@ static const char *TAG = "isoms";
 #define F_OPENED    2u
 #define F_DEP_SENT  4u            /* "has departed" went out */
 #define F_OPEN_SENT 8u            /* "opened your message" went out */
+#define F_FAV       16u           /* keep the photo */
+#define F_NO_PHOTO  32u           /* the photo made room for a newer one */
+
+#define PHOTO_PATH  "/assets/ph%u.jpg"
 
 typedef struct {
     uint32_t magic, type, len, sum;
@@ -44,7 +50,7 @@ typedef struct {                  /* on flash; the text with its NUL follows */
     uint32_t no, flags;
     int32_t  dur_s;
     char     sender[24];
-    uint32_t pad;
+    uint32_t photo;               /* size of its JPEG, 0 = none */
 } rec_flight_t;
 
 typedef struct {
@@ -71,6 +77,8 @@ static char     s_city[32];
 static SemaphoreHandle_t s_mux, s_file;
 static size_t s_file_size;
 static bool   s_rewrite;          /* the file has to be written afresh */
+static bool   s_loading;
+static size_t s_photo_quota;
 
 static void lock(void)   { xSemaphoreTake(s_mux, portMAX_DELAY); }
 static void unlock(void) { xSemaphoreGive(s_mux); }
@@ -155,14 +163,140 @@ static bool append_rec(uint32_t type, const void *a, size_t na, const void *b, s
     return ok;
 }
 
-/* Full logbook: the oldest flight she has read makes room. s_file held */
+/* ---------- photos ---------- */
+
+static bool has_photo(const rec_flight_t *r)
+{
+    return r->photo > 0 && !(r->flags & F_NO_PHOTO);
+}
+
+/* s_mux held */
+static int photo_count(bool favs, size_t *bytes)
+{
+    int n = 0;
+    *bytes = 0;
+    for (int i = 0; i < s_n; i++) {
+        if (has_photo(&s_e[i].r) && (!favs || (s_e[i].r.flags & F_FAV))) {
+            n++;
+            *bytes += s_e[i].r.photo;
+        }
+    }
+    return n;
+}
+
+static void photo_unlink(uint32_t no)
+{
+    char path[32];
+    snprintf(path, sizeof(path), PHOTO_PATH, (unsigned)no);
+    unlink(path);
+}
+
+/* The oldest one she has seen goes first, then the oldest; never a
+ * favourite. s_file held */
+static bool photo_make_room(size_t need)
+{
+    for (;;) {
+        size_t bytes, total = 0, used = 0;
+        lock();
+        int n = photo_count(false, &bytes), hit = -1;
+        for (int i = 0; i < s_n; i++) {
+            const rec_flight_t *r = &s_e[i].r;
+            if (has_photo(r) && !(r->flags & F_FAV)) {
+                if (r->flags & F_OPENED) {
+                    hit = i;
+                    break;
+                }
+                if (hit < 0) {
+                    hit = i;
+                }
+            }
+        }
+        unlock();
+        /* the file system stalls for seconds once it is nearly full */
+        esp_spiffs_info("assets", &total, &used);
+        if (n < ISOMS_PHOTOS && bytes + need <= s_photo_quota &&
+            (total == 0 || used + need <= total / 20 * 17)) {
+            return true;
+        }
+        if (hit < 0) {
+            return false;
+        }
+        ESP_LOGI(TAG, "photo of flight %u makes room", (unsigned)s_e[hit].r.no);
+        photo_unlink(s_e[hit].r.no);
+        lock();
+        s_e[hit].r.flags |= F_NO_PHOTO;
+        s_gen++;
+        unlock();
+    }
+}
+
+static bool photo_write(uint32_t no, const uint8_t *jpg, size_t len)
+{
+    char path[32];
+    snprintf(path, sizeof(path), PHOTO_PATH, (unsigned)no);
+    FILE *f = fopen(path, "wb");
+    if (f == NULL) {
+        return false;
+    }
+    bool ok = fwrite(jpg, 1, len, f) == len;
+    ok = fclose(f) == 0 && ok;
+    if (!ok) {
+        unlink(path);
+    }
+    return ok;
+}
+
+/* After a power cut: files without a flight go, flights whose file is gone
+ * lose their photo. Once at boot. */
+static void photo_sweep(void)
+{
+    DIR *d = opendir("/assets");
+    if (d == NULL) {
+        return;
+    }
+    static const uint32_t seen = 1u << 31;   /* only in memory, only in here */
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (strncmp(de->d_name, "ph", 2) != 0 || strstr(de->d_name, ".jpg") == NULL) {
+            continue;
+        }
+        uint32_t no = (uint32_t)strtoul(de->d_name + 2, NULL, 10);
+        bool used = false;
+        for (int i = 0; i < s_n; i++) {
+            if (s_e[i].r.no == no && has_photo(&s_e[i].r)) {
+                s_e[i].r.flags |= seen;
+                used = true;
+            }
+        }
+        if (!used && no > 0) {
+            photo_unlink(no);
+        }
+    }
+    closedir(d);
+    for (int i = 0; i < s_n; i++) {
+        rec_flight_t *r = &s_e[i].r;
+        if (has_photo(r) && !(r->flags & seen)) {
+            r->flags |= F_NO_PHOTO;
+        }
+        r->flags &= ~seen;
+    }
+}
+
+/* Full logbook: the oldest flight she has read makes room, one that still
+ * has its photo only when there is no other. s_file held */
 static bool make_room(void)
 {
     if (s_n < ISOMS_MAX) {
         return true;
     }
-    for (int i = 0; i < s_n; i++) {
-        if (s_e[i].r.flags & F_OPENED) {
+    for (int k = 0; k < 2 * s_n; k++) {
+        int i = k % s_n;
+        const rec_flight_t *r = &s_e[i].r;
+        if ((r->flags & F_OPENED) &&
+            (!has_photo(r) || (k >= s_n && !(r->flags & F_FAV)))) {
+            if (has_photo(r) && !s_loading) {
+                photo_unlink(r->no);
+            }
             lock();
             char *text = s_e[i].text;
             memmove(&s_e[i], &s_e[i + 1], (size_t)(s_n - i - 1) * sizeof(*s_e));
@@ -260,18 +394,22 @@ void isoms_init(void)
     s_file = xSemaphoreCreateMutex();
     s_e = heap_caps_calloc(ISOMS_MAX, sizeof(*s_e), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (s_e != NULL) {
+        size_t total = 0, used = 0;
+        esp_spiffs_info("assets", &total, &used);
+        s_photo_quota = total > 0 && total * 2 / 5 < ISOMS_PHOTO_ROOM ? total * 2 / 5
+                                                                      : ISOMS_PHOTO_ROOM;
+        s_loading = true;
         load_file();
+        s_loading = false;
+        photo_sweep();
     } else {
         ESP_LOGE(TAG, "out of memory");
     }
 }
 
-void isoms_save(void)
+/* s_file held */
+static bool save_states(size_t *live_out)
 {
-    if (s_e == NULL) {
-        return;
-    }
-    xSemaphoreTake(s_file, portMAX_DELAY);
     size_t live = 0;
     for (int i = 0; i < s_n; i++) {
         live += sizeof(rec_head_t) + sizeof(rec_flight_t) + strlen(s_e[i].text) + 1;
@@ -280,22 +418,33 @@ void isoms_save(void)
         unlock();
         if (st.flags != s_e[i].saved_flags) {
             if (!append_rec(REC_STATE, &st, sizeof(st), NULL, 0)) {
-                xSemaphoreGive(s_file);
-                return;   /* the next call tries again */
+                return false;   /* the next call tries again */
             }
             s_e[i].saved_flags = st.flags;
         }
     }
-    if (s_file_size > 2 * live + STORE_SLACK) {
+    *live_out = live;
+    return true;
+}
+
+void isoms_save(void)
+{
+    if (s_e == NULL) {
+        return;
+    }
+    size_t live;
+    xSemaphoreTake(s_file, portMAX_DELAY);
+    if (save_states(&live) && s_file_size > 2 * live + STORE_SLACK) {
         rewrite_file();
     }
     xSemaphoreGive(s_file);
 }
 
 isoms_add_t isoms_add(const char *sender, const char *text, int64_t dep, int32_t dur_s,
-                      int64_t update_id, int64_t chat_id, int64_t msg_id)
+                      int64_t update_id, int64_t chat_id, int64_t msg_id,
+                      const uint8_t *jpg, size_t jpg_len)
 {
-    if (s_e == NULL || strlen(text) >= TEXT_MAX) {
+    if (s_e == NULL || strlen(text) >= TEXT_MAX || jpg_len > ISOMS_PHOTO_MAX) {
         return ISOMS_FAILED;
     }
     isoms_add_t res = ISOMS_FAILED;
@@ -309,15 +458,24 @@ isoms_add_t isoms_add(const char *sender, const char *text, int64_t dep, int32_t
         }
     }
     rec_flight_t r = { .dep = dep, .update_id = update_id, .chat_id = chat_id, .msg_id = msg_id,
-                       .no = s_last_no + 1, .dur_s = dur_s };
+                       .no = s_last_no + 1, .dur_s = dur_s, .photo = (uint32_t)jpg_len };
     strlcpy(r.sender, sender, sizeof(r.sender));
-    if (make_room() && append_rec(REC_FLIGHT, &r, sizeof(r), text, strlen(text) + 1)) {
+    /* The states go to the file before anything makes room: reading it back
+     * has to come to the same choice. The photo is there before its record. */
+    size_t live;
+    bool ok = jpg_len == 0 || photo_make_room(jpg_len);
+    ok = save_states(&live) && ok;
+    ok = ok && (jpg_len == 0 || photo_write(r.no, jpg, jpg_len));
+    if (ok && make_room() && append_rec(REC_FLIGHT, &r, sizeof(r), text, strlen(text) + 1)) {
         if (push_entry(&r, text)) {
             ESP_LOGI(TAG, "flight %u departed", (unsigned)r.no);
             res = ISOMS_ADDED;
         } else {
             s_rewrite = true;   /* not in memory: take it off the file as well */
         }
+    }
+    if (res != ISOMS_ADDED && jpg_len > 0) {
+        photo_unlink(r.no);
     }
     xSemaphoreGive(s_file);
     return res;
@@ -344,6 +502,8 @@ static void to_flight(const entry_t *e, isoms_flight_t *f)
     f->state = (e->r.flags & F_OPENED) ? ISOMS_OPENED :
                (e->r.flags & F_LANDED) ? ISOMS_LANDED : ISOMS_AIR;
     memcpy(f->sender, e->r.sender, sizeof(f->sender));
+    f->photo = has_photo(&e->r);
+    f->fav = f->photo && (e->r.flags & F_FAV);
 }
 
 uint32_t isoms_generation(void)
@@ -434,6 +594,90 @@ bool isoms_open(uint32_t no)
         tilemap_worker_submit(isoms_save);   /* when the queue is full the poll saves it */
     }
     return ok;
+}
+
+bool isoms_photo_next(uint32_t before, isoms_flight_t *out)
+{
+    if (s_e == NULL) {
+        return false;
+    }
+    bool hit = false;
+    lock();
+    for (int i = s_n - 1; i >= 0 && !hit; i--) {
+        const rec_flight_t *r = &s_e[i].r;
+        if (has_photo(r) && (r->flags & F_OPENED) && (before == 0 || r->no < before)) {
+            to_flight(&s_e[i], out);
+            hit = true;
+        }
+    }
+    unlock();
+    return hit;
+}
+
+uint8_t *isoms_photo_read(uint32_t no, size_t *len)
+{
+    if (s_e == NULL) {
+        return NULL;
+    }
+    uint8_t *buf = NULL;
+    xSemaphoreTake(s_file, portMAX_DELAY);   /* it must not be deleted meanwhile */
+    lock();
+    const entry_t *e = find(no);
+    size_t n = e != NULL && has_photo(&e->r) && (e->r.flags & F_LANDED) ? e->r.photo : 0;
+    unlock();
+    if (n > 0 && n <= ISOMS_PHOTO_MAX) {
+        char path[32];
+        snprintf(path, sizeof(path), PHOTO_PATH, (unsigned)no);
+        FILE *f = fopen(path, "rb");
+        buf = f != NULL ? heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+        if (buf != NULL && fread(buf, 1, n, f) != n) {
+            free(buf);
+            buf = NULL;
+        }
+        if (f != NULL) {
+            fclose(f);
+        }
+    }
+    xSemaphoreGive(s_file);
+    *len = buf != NULL ? n : 0;
+    return buf;
+}
+
+bool isoms_photo_fav(uint32_t no, bool on)
+{
+    if (s_e == NULL) {
+        return false;
+    }
+    bool ok = false;
+    size_t bytes;
+    lock();
+    entry_t *e = find(no);
+    if (e != NULL && has_photo(&e->r)) {
+        ok = !on || (e->r.flags & F_FAV) ||
+             (photo_count(true, &bytes) < ISOMS_FAVS &&
+              bytes + e->r.photo <= s_photo_quota / 8 * 5);
+        if (ok) {
+            e->r.flags = on ? e->r.flags | F_FAV : e->r.flags & ~F_FAV;
+            s_gen++;
+        }
+    }
+    unlock();
+    if (ok) {
+        tilemap_worker_submit(isoms_save);
+    }
+    return ok;
+}
+
+size_t isoms_photo_room(void)
+{
+    if (s_e == NULL) {
+        return 0;
+    }
+    size_t bytes;
+    lock();
+    photo_count(false, &bytes);
+    unlock();
+    return bytes < s_photo_quota ? s_photo_quota - bytes : 0;
 }
 
 int isoms_seconds_left(const isoms_flight_t *f)

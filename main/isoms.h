@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* The Isoms airline: every family message is a flight that carries it to
@@ -9,13 +10,24 @@
  * alerts cannot see them.
  *
  * A message is sealed until its flight has landed: isoms_text() is the only
- * way to its words and answers NULL before that. Never log a text. */
+ * way to its words and answers NULL before that. Never log a text.
+ *
+ * A flight can carry a photo, kept as a JPEG file of its own. When the room
+ * for photos runs out the oldest one that is not a favourite goes; its flight
+ * and its words stay in the logbook. */
 
 #define ISOMS_OWNER     "Cady"
 #define ISOMS_ORIGIN    "Isoms International"
 #define ISOMS_MAX       100         /* flights kept in the logbook */
 #define ISOMS_FLIGHT_S  (15 * 60)
 #define ISOMS_URGENT_S  60
+
+#define ISOMS_PHOTOS     40                  /* kept at once */
+#define ISOMS_PHOTO_ROOM (4 * 1024 * 1024)   /* for all of them together */
+#define ISOMS_PHOTO_MAX  (400 * 1024)        /* one */
+/* Favourites may take five eighths of the photos and of the room, so that
+ * new ones always find a place. */
+#define ISOMS_FAVS       (ISOMS_PHOTOS * 5 / 8)
 
 typedef enum { ISOMS_AIR, ISOMS_LANDED, ISOMS_OPENED } isoms_state_t;
 
@@ -25,6 +37,8 @@ typedef struct {
     int32_t       dur_s;
     isoms_state_t state;
     char          sender[24];
+    bool          photo;            /* carries one that is still there */
+    bool          fav;
 } isoms_flight_t;
 
 /* Read the stored flights. Call once, after the file system is up. */
@@ -57,12 +71,24 @@ char *isoms_text(uint32_t no);
 /* She opened it. Refused before landing. Saved in the background. */
 bool  isoms_open(uint32_t no);
 
+/* The photos of opened flights, newest first: the next one before flight
+ * "before", 0 to begin. False at the end. */
+bool  isoms_photo_next(uint32_t before, isoms_flight_t *out);
+/* The JPEG as a fresh heap copy, NULL while it is sealed. Reads flash: from a
+ * worker, not from the LVGL task. */
+uint8_t *isoms_photo_read(uint32_t no, size_t *len);
+/* Keep it when room is made. False when there are too many favourites. */
+bool  isoms_photo_fav(uint32_t no, bool on);
+/* Flash the photos may still take: other caches have to leave it free. */
+size_t isoms_photo_room(void);
+
 /* ---- for telegram.c; these write flash, so not from a PSRAM stack ---- */
 
 typedef enum { ISOMS_ADDED, ISOMS_DUPLICATE, ISOMS_FAILED } isoms_add_t;
 /* Stored in flash before it returns ISOMS_ADDED. */
 isoms_add_t isoms_add(const char *sender, const char *text, int64_t dep, int32_t dur_s,
-                      int64_t update_id, int64_t chat_id, int64_t msg_id);
+                      int64_t update_id, int64_t chat_id, int64_t msg_id,
+                      const uint8_t *jpg, size_t jpg_len);   /* NULL, 0: no photo */
 void isoms_save(void);             /* write what changed since the last save */
 
 typedef struct {

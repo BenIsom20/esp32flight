@@ -13,6 +13,7 @@
 
 #include "http_util.h"
 #include "isoms.h"
+#include "jpeg_dec.h"
 #include "settings.h"
 
 static const char *TAG = "telegram";
@@ -23,6 +24,10 @@ static const char *TAG = "telegram";
 #define BATCH          5
 #define BUF_SIZE       (96 * 1024)   /* PSRAM, only while polling */
 #define TIMEOUT_MS     8000
+#define PHOTO_SIDE     800           /* the screen is 800 wide, and Telegram's larger
+                                        sizes are progressive JPEGs we cannot read */
+#define PHOTO_SIDE_MIN 200           /* below that it is only a thumbnail */
+#define PHOTO_TRIES    3
 #define REPLIES_MAX    3             /* per call, planes come first */
 
 static int64_t s_offset;             /* first update Telegram still has to send */
@@ -32,6 +37,8 @@ static char    s_token[sizeof(((settings_t *)0)->tg_token)];
 /* read by the web and settings screens */
 static const char *volatile s_state = "waiting for the first check";
 static char    s_stranger[64];
+static int     s_photo_fails;
+static bool    s_photo_taken;        /* one per call, they take a few seconds */
 
 /* 123456789:AA... ; anything else must not get into the URL */
 static bool token_ok(const char *t)
@@ -123,11 +130,12 @@ static bool send_text(int64_t chat, int64_t reply_to, const char *text)
 
 static void greet(int64_t chat, const char *name)
 {
-    char msg[360];
+    char msg[420];
     snprintf(msg, sizeof(msg),
-             "Welcome aboard the Isoms airline, %s! Every message you send here flies to " ISOMS_OWNER
+             "Welcome aboard the Isoms airline, %s! Every message and photo you send here flies to " ISOMS_OWNER
              " and stays sealed until it lands, %d minutes later.\n\n"
-             "/urgent followed by your message is the express flight: it lands in a minute.",
+             "/urgent followed by your message is the express flight: it lands in a minute. "
+             "For a photo, write it in the caption.",
              name, ISOMS_FLIGHT_S / 60);
     send_text(chat, 0, msg);
 }
@@ -153,6 +161,98 @@ static void stranger(int64_t chat, const char *first_name)
     send_text(chat, 0, msg);
 }
 
+typedef enum { PHOTO_OK, PHOTO_RETRY, PHOTO_BAD } photo_res_t;
+
+/* Download the best size this device can show into *jpg (free() it) */
+static photo_res_t get_photo(const cJSON *sizes, uint8_t **jpg, size_t *len)
+{
+    photo_res_t res = PHOTO_BAD;
+    char *ans = malloc(1024);
+    uint8_t *buf = heap_caps_malloc(ISOMS_PHOTO_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (ans == NULL || buf == NULL) {
+        free(ans);
+        free(buf);
+        return PHOTO_RETRY;
+    }
+    for (int limit = PHOTO_SIDE; res == PHOTO_BAD;) {
+        const cJSON *p, *best = NULL;
+        int side = PHOTO_SIDE_MIN - 1;
+        cJSON_ArrayForEach(p, sizes) {
+            const cJSON *w = cJSON_GetObjectItem(p, "width"), *h = cJSON_GetObjectItem(p, "height");
+            const cJSON *id = cJSON_GetObjectItem(p, "file_id");
+            if (cJSON_IsNumber(w) && cJSON_IsNumber(h) && cJSON_IsString(id)) {
+                int s = w->valueint > h->valueint ? w->valueint : h->valueint;
+                if (s <= limit && s > side) {
+                    side = s;
+                    best = id;
+                }
+            }
+        }
+        if (best == NULL) {
+            break;
+        }
+        limit = side - 1;    /* when this one is no good, a smaller one may be */
+
+        cJSON *b = cJSON_CreateObject();
+        cJSON_AddStringToObject(b, "file_id", best->valuestring);
+        esp_err_t err = api_call("getFile", b, ans, 1024);
+        cJSON_Delete(b);
+        if (err == ESP_ERR_HTTP_BASE + 400) {
+            continue;
+        }
+        cJSON *root = err == ESP_OK ? cJSON_Parse(ans) : NULL;
+        const cJSON *path = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "file_path");
+        char url[sizeof("https://api.telegram.org/file/bot/") + sizeof(s_token) + 96];
+        bool ok = cJSON_IsString(path) && strlen(path->valuestring) < 96 &&
+                  strpbrk(path->valuestring, " %?#\r\n") == NULL;
+        if (ok) {
+            snprintf(url, sizeof(url), "https://api.telegram.org/file/bot%s/%s", s_token,
+                     path->valuestring);
+        }
+        cJSON_Delete(root);
+        int w, h;
+        if (!ok) {
+            res = PHOTO_RETRY;
+        } else if ((err = http_get_to_buffer_t(url, (char *)buf, ISOMS_PHOTO_MAX, len,
+                                               TIMEOUT_MS)) == ESP_ERR_NO_MEM) {
+            continue;        /* too large */
+        } else if (err != ESP_OK) {
+            res = PHOTO_RETRY;
+        } else if (jpeg_size(buf, *len, &w, &h)) {
+            res = PHOTO_OK;
+        } else {
+            ESP_LOGW(TAG, "cannot read the %d px photo, trying a smaller one", side);
+        }
+    }
+    free(ans);
+    if (res == PHOTO_OK) {
+        *jpg = buf;
+    } else {
+        free(buf);
+    }
+    return res;
+}
+
+/* The pictures of an album are messages of their own and only one of them has
+ * the caption: the others get it too. */
+static const char *album_caption(const cJSON *m, const char *caption)
+{
+    static char id[24], text[256];
+    const cJSON *g = cJSON_GetObjectItem(m, "media_group_id");
+    if (!cJSON_IsString(g)) {
+        return caption;
+    }
+    if (strcmp(id, g->valuestring) != 0) {
+        strlcpy(id, g->valuestring, sizeof(id));
+        text[0] = '\0';
+    }
+    if (caption[0] == '\0') {
+        return text;
+    }
+    strlcpy(text, caption, sizeof(text));
+    return caption;
+}
+
 /* False only when the message could not be stored: then it must not be
  * confirmed, so that Telegram keeps it. */
 static bool take_message(int64_t update_id, const cJSON *m)
@@ -176,16 +276,20 @@ static bool take_message(int64_t update_id, const cJSON *m)
         return true;
     }
 
-    const cJSON *text = cJSON_GetObjectItem(m, "text");
+    const cJSON *photo = cJSON_GetObjectItem(m, "photo");
+    bool pic = cJSON_IsArray(photo);
+    const cJSON *text = cJSON_GetObjectItem(m, pic ? "caption" : "text");
     const char *t = cJSON_IsString(text) ? text->valuestring : "";
+    if (pic) {
+        t = album_caption(m, t);
+    }
     int32_t dur = ISOMS_FLIGHT_S;
-    if (t[0] == '/') {
-        if (strcspn(t, " \n@") != 7 || strncmp(t, "/urgent", 7) != 0) {
-            greet(chat_id, name);
-            return true;
-        }
+    if (strcspn(t, " \n@") == 7 && strncmp(t, "/urgent", 7) == 0) {
         t += strcspn(t, " \n");
         dur = ISOMS_URGENT_S;
+    } else if (t[0] == '/' && !pic) {
+        greet(chat_id, name);
+        return true;
     }
     size_t size = strlen(t) + 1;   /* cleaning never makes it longer */
     char *clean = heap_caps_malloc_prefer(size, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
@@ -194,17 +298,32 @@ static bool take_message(int64_t update_id, const cJSON *m)
         return false;
     }
     bool ok = true;
-    if (isoms_clean_text(t, clean, (int)size) == 0) {
+    uint8_t *jpg = NULL;
+    size_t jpg_len = 0;
+    photo_res_t got = pic ? get_photo(photo, &jpg, &jpg_len) : PHOTO_OK;
+    s_photo_taken = s_photo_taken || pic;
+    if (isoms_clean_text(t, clean, (int)size) == 0 && !pic) {
         send_text(chat_id, msg_id,
                   dur == ISOMS_URGENT_S
                       ? "Put your message behind /urgent, all in one go."
-                      : "Isoms flights carry words only for now, no pictures and no emoji. "
-                        "This one stayed at the gate.");
-    } else if (isoms_add(name, clean, (int64_t)date->valuedouble, dur, update_id, chat_id,
-                         msg_id) == ISOMS_FAILED) {
+                      : "Isoms flights carry words and photos, no stickers, videos or emoji, and "
+                        "no photos sent as a file. This one stayed at the gate.");
+    } else if (got == PHOTO_OK && isoms_add(name, clean, (int64_t)date->valuedouble, dur,
+                                            update_id, chat_id, msg_id, jpg,
+                                            jpg_len) != ISOMS_FAILED) {
+        s_photo_fails = 0;
+    } else {
         ESP_LOGE(TAG, "could not store a message, leaving it with Telegram");
         ok = false;
+        /* a photo that never works must not hold up what comes after it */
+        if (pic && (got == PHOTO_BAD || ++s_photo_fails >= PHOTO_TRIES)) {
+            s_photo_fails = 0;
+            send_text(chat_id, msg_id,
+                      "This photo did not make it on board. Please send it once more.");
+            ok = true;
+        }
     }
+    free(jpg);
     free(clean);
     return ok;
 }
@@ -251,7 +370,8 @@ static int fetch(void)
     } else {
         s_state = "connected";
         next = POLL_MS;
-        bool stored = true;
+        bool stored = true, later = false;
+        s_photo_taken = false;
         const cJSON *u;
         cJSON_ArrayForEach(u, res) {
             const cJSON *uid = cJSON_GetObjectItem(u, "update_id");
@@ -266,8 +386,14 @@ static int fetch(void)
                 break;
             }
             s_offset = update_id + 1;   /* confirms it on the next check */
+            if (s_photo_taken) {
+                later = true;           /* the planes are waiting */
+                break;
+            }
         }
-        if (stored && cJSON_GetArraySize(res) >= s_batch) {
+        if (later) {
+            next = 0;
+        } else if (stored && cJSON_GetArraySize(res) >= s_batch) {
             next = 0;                   /* there may be more */
         } else {
             s_batch = BATCH;

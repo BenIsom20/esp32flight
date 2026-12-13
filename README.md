@@ -115,7 +115,11 @@ Messages to a private Telegram bot arrive as gold planes from Isoms Internationa
 3. Everyone in the family writes to the bot once; it answers with their ID. List them under **Approved senders**: `123456789=Mom, 987654321=Dad`.
 4. Optional: where the flights start, as `lat, lon`.
 
-Text only. Telegram keeps unread messages for 24 hours, so what is sent while the device is off for longer is lost. Only one device can use a bot. The flights are kept apart from real traffic (`isoms.c`, `ui_isoms.c`, `telegram.c`): they never reach lookups, statistics, logs, MQTT or alerts.
+Photos work the same way, with the words as their caption; an album becomes one flight per photo. Send them as photos, not as files. The device keeps 40 (4 MB in flash). When a new one needs room, the oldest that is not a favourite goes; its words stay in the logbook. Tap the heart on a photo to make it a favourite, up to 25, so that new photos always fit.
+
+**Family photos on the idle screen** (device: gear icon, System; or the web panel) chooses what the idle screen does with the photos of opened flights: nothing (map only), photos only, photos left and map right, or in turns: 15 minutes of map, then every photo once. The photos move slowly, with caption, clock and weather on top. The photo modes use the sky map, not the retro radar.
+
+Stickers, videos and files are refused. Telegram keeps unread messages for 24 hours, so what is sent while the device is off for longer is lost. Only one device can use a bot. The flights are kept apart from real traffic (`isoms.c`, `ui_isoms.c`, `ui_slides.c`, `telegram.c`): they never reach lookups, statistics, logs, MQTT or alerts.
 </details>
 
 <details>

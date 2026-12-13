@@ -324,6 +324,8 @@ static const char INDEX_HTML[] =
 "<div class='help'>The detail view follows whichever aircraft is closest. A tap on another one shows it for 30 s.</div></div>"
 "<div><label>Map screensaver after (minutes, 0 = off)</label><input id='c_ambient_idle_min' type='number'>"
 "<div class='help'>Full-screen map of your area after this many idle minutes. Tap to return.</div></div>"
+"<div><label>Family photos on the idle screen</label><select id='c_idle_mode'><option value='0'>off, map only (default)</option><option value='1'>photos only</option><option value='2'>photos left, map right</option><option value='3'>in turns: 15 min map, then every photo once</option></select>"
+"<div class='help'>Photos the family sends to the bot, once their flight has been opened. The heart on a photo keeps it when room is made for new ones.</div></div>"
 "<div><label>Screensaver schedule</label><select id='c_amb_sched'><option value='0'>any time (default)</option><option value='1'>only between the hours below</option></select>"
 "<div class='help'>Outside these hours the radar stays up, and the screensaver closes when the window ends.</div></div>"
 "<div><label>Screensaver from</label><input id='c_amb_from' type='time'></div>"
@@ -662,7 +664,7 @@ static const char INDEX_HTML[] =
 "['taf','iss','sonde','airspace'].forEach(k=>c[k+'_enabled']=document.getElementById('c_'+k+'_enabled').value==='1');"
 "['metric_units','metar_decoded','follow_mode','temp_f'].forEach(k=>c[k]=document.getElementById('c_'+k).value==='1');"
 "c.favs=favs.map(f=>f&&f.name?f:{name:'',lat:0,lon:0});"
-"c.amb_style=+document.getElementById('c_amb_style').value;"
+"['amb_style','idle_mode'].forEach(k=>c[k]=+document.getElementById('c_'+k).value);"
 "const num=v=>parseFloat(String(v).replace(',','.'));"
 "const la=num(document.getElementById('c_lat').value),lo=num(document.getElementById('c_lon').value);"
 "if(isFinite(la)&&Math.abs(la)<=90)c.lat=la;if(isFinite(lo)&&Math.abs(lo)<=180)c.lon=lo;"
@@ -824,6 +826,7 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "airspace_amb", c->airspace_amb);
     cJSON_AddStringToObject(root, "apl_key", c->apl_key);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
+    cJSON_AddNumberToObject(root, "idle_mode", c->idle_mode);
     {
         int used, limit;
         faflight_usage(&used, &limit);
@@ -956,6 +959,7 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "airspace_amb", c->airspace_amb);
     cJSON_AddStringToObject(root, "apl_key", c->apl_key);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
+    cJSON_AddNumberToObject(root, "idle_mode", c->idle_mode);
     cJSON_AddNumberToObject(root, "fa_limit", c->fa_limit);
     cJSON_AddBoolToObject(root, "pin_nearest", c->pin_nearest);
     cJSON_AddBoolToObject(root, "view_enabled", c->view_enabled);
@@ -1113,6 +1117,9 @@ static esp_err_t config_post(httpd_req_t *req)
     }
     if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "amb_style")))) {
         c->amb_style = j->valueint == 1 ? 1 : 0;
+    }
+    if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "idle_mode")))) {
+        c->idle_mode = j->valueint >= 0 && j->valueint <= 3 ? (uint8_t)j->valueint : 0;
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "hide_ground")))) {
         c->hide_ground = cJSON_IsTrue(j);

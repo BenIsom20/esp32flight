@@ -53,6 +53,7 @@ typedef struct {
     const char *wake_display_lbl, *wake_radius_lbl;
     const char *ladsb_use_lbl;
     const char *amb_style_lbl, *amb_style_opts;   /* screensaver style */
+    const char *idle_mode_lbl, *idle_mode_opts;   /* order of idle_mode_t */
     const char *amb_loading;   /* screensaver placeholder before tiles land */
     const char *apr_fmt;         /* approach: city/icao, minutes */
     const char *lbl_fltapt, *lbl_altmin, *lbl_altmax;

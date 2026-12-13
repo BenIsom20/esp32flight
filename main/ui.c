@@ -35,6 +35,7 @@
 #include "tz.h"
 #include "weather.h"
 #include "ui_isoms.h"
+#include "ui_slides.h"
 #include "isoms.h"
 #include "ui_map.h"
 #include "ui_settings.h"
@@ -3751,11 +3752,11 @@ static void amb_img_fit(void)
 {
     if (SCR_W > AMB_RENDER_W) {
         lv_img_set_zoom(s_amb_img, (uint16_t)(AMB_ZOOM_K * 256.0f + 0.5f));
-        lv_obj_set_pos(s_amb_img, SCR_W / 2 - AMB_RENDER_W / 2,
+        lv_obj_set_pos(s_amb_img, SCR_W / 2 - AMB_RENDER_W / 2 + ui_slides_map_shift(),
                        SCR_H / 2 - AMB_RENDER_H / 2);
     } else {
         lv_img_set_zoom(s_amb_img, LV_IMG_ZOOM_NONE);
-        lv_obj_set_pos(s_amb_img, 0, 0);
+        lv_obj_set_pos(s_amb_img, ui_slides_map_shift(), 0);
     }
 }
 
@@ -3769,7 +3770,8 @@ static void amb_proj(double lat, double lon, lv_coord_t *x, lv_coord_t *y)
             yy = s_amb_py + (int)((yy - s_amb_py) * s_amb_scale);
         }
         /* render space -> screen space (identity on 800x480 panels) */
-        *x = (lv_coord_t)(SCR_W / 2 + (xx - AMB_RENDER_W / 2) * AMB_ZOOM_K);
+        *x = (lv_coord_t)(SCR_W / 2 + (xx - AMB_RENDER_W / 2) * AMB_ZOOM_K) +
+             ui_slides_map_shift();
         *y = (lv_coord_t)(SCR_H / 2 + (yy - AMB_RENDER_H / 2) * AMB_ZOOM_K);
         return;
     }
@@ -3829,6 +3831,9 @@ static void render_ambient(void)
     if (s_amb_retro) {
         render_retro_panel();
         return;
+    }
+    if (ui_slides_cover()) {
+        return;   /* photos on the whole screen; drawn again when they go */
     }
     /* tile fetch failed or was partial (offline blip): retry every 20 s
      * until the view is complete. With the rain overlay on, a complete
@@ -4213,6 +4218,10 @@ static void amb_click_cb(lv_event_t *e)
         s_bl_forced = false;
         return;     /* first tap only wakes the screen */
     }
+    if (lv_event_get_target(e) != s_amb) {
+        amb_close();    /* on a photo */
+        return;
+    }
     /* tap on (near) a plane or airport opens its bottom card;
      * tap on empty map dismisses any open card, then closes screensaver */
     lv_indev_t *indev = lv_indev_get_act();
@@ -4288,12 +4297,24 @@ static void amb_click_cb(lv_event_t *e)
     amb_close();
 }
 
+/* the photos came or went: the map may have to move aside */
+static void amb_slides_changed(void)
+{
+    if (s_amb_view_ok && s_amb_tiles != NULL) {
+        amb_img_fit();
+    } else if (s_amb_note != NULL) {
+        lv_obj_align(s_amb_note, LV_ALIGN_CENTER, ui_slides_map_shift(), 0);
+    }
+    render_ambient();
+}
+
 static void amb_show(void)
 {
     if (s_amb != NULL) {
         return;
     }
-    s_amb_retro = settings_get()->amb_style == 1 && s_retro_panel != NULL;
+    idle_mode_t slides = (idle_mode_t)settings_get()->idle_mode;
+    s_amb_retro = settings_get()->amb_style == 1 && s_retro_panel != NULL && slides == IDLE_MAP;
     if (s_amb_retro) {
         /* CRT bezel: black screen, the retro scope centered on it */
         s_amb = lv_obj_create(lv_layer_top());
@@ -4397,16 +4418,18 @@ static void amb_show(void)
     apt_card_create(&s_amb_apt_card, s_amb, cw, true);
     lv_obj_align(s_amb_apt_card.box, LV_ALIGN_BOTTOM_LEFT, UISX(12), -UISY(12));
 
+    lv_obj_t *attr = make_label(s_amb, UIFONT(&font_pl_14, &font_pl_8), lv_color_hex(0x777777));
+    lv_label_set_text(attr, map_attribution());
+    lv_obj_align(attr, LV_ALIGN_BOTTOM_RIGHT, -UISX(8), -UISY(4));
+
+    ui_slides_start(s_amb, slides, amb_slides_changed);   /* above the map, below the clock */
+
     s_amb_clock = make_label(s_amb, UIFONT(&lv_font_montserrat_32, &lv_font_montserrat_20), lv_color_hex(0xffffff));
     lv_obj_set_style_bg_color(s_amb_clock, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(s_amb_clock, LV_OPA_40, 0);
     lv_obj_set_style_pad_all(s_amb_clock, UISY(8), 0);
     lv_obj_align(s_amb_clock, LV_ALIGN_TOP_LEFT, UISX(10), UISY(8));
     lv_label_set_text(s_amb_clock, "");
-
-    lv_obj_t *attr = make_label(s_amb, UIFONT(&font_pl_14, &font_pl_8), lv_color_hex(0x777777));
-    lv_label_set_text(attr, map_attribution());
-    lv_obj_align(attr, LV_ALIGN_BOTTOM_RIGHT, -UISX(8), -UISY(4));
 
     s_amb_wx = make_label(s_amb, UIFONT(&font_pl_16, &font_pl_10), lv_color_hex(0xdddddd));
     lv_obj_set_style_bg_color(s_amb_wx, lv_color_hex(0x000000), 0);
@@ -5460,7 +5483,7 @@ static void motion_tick_cb(lv_timer_t *timer)
 
     /* 1) Ambient map overlay */
     if (s_amb != NULL) {
-        if (s_amb_retro || (!s_amb_view_ok && s_home_ok)) {
+        if (s_amb_retro || ui_slides_cover() || (!s_amb_view_ok && s_home_ok)) {
             return;
         }
         for (int i = 0; i < s_all_count && i < MAX_AIRCRAFT; i++) {

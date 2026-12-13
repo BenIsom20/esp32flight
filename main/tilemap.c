@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "geo_math.h"
+#include "isoms.h"
 
 #include "extra/libs/png/lodepng.h"
 #include "rainviewer.h"
@@ -261,7 +262,7 @@ static void ftile_put(uint32_t key, const uint8_t *data, size_t len)
      * on the PSRAM cache when headroom is tight. */
     if (esp_spiffs_info("assets", &total, &used) != ESP_OK ||
         total - used < FTILE_MIN_FREE + len ||
-        used > (total * 3) / 4) {
+        used + isoms_photo_room() > (total * 3) / 4) {
         ESP_LOGI(TAG, "flash tile cache paused (assets %u/%u KB used); using RAM cache",
                  (unsigned)(used / 1024), (unsigned)(total / 1024));
         s_ftile_disabled = true;

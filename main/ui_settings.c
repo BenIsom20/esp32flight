@@ -67,7 +67,7 @@ static lv_obj_t *s_sw_aspamb;
 static lv_obj_t *s_ta_apl;
 static lv_obj_t *s_slider_bright, *s_sw_clk12, *s_sw_brightctl;
 static lv_obj_t *s_dd_units, *s_dd_metar, *s_sw_cycle, *s_sw_nauto;
-static lv_obj_t *s_dd_amb_style;
+static lv_obj_t *s_dd_amb_style, *s_dd_idle;
 static lv_obj_t *s_sw_map_light;
 static lv_obj_t *s_sw_ladsb;
 static lv_obj_t *s_sw_retro_map;
@@ -416,6 +416,7 @@ static void save_cb(lv_event_t *e)
     strlcpy(cfg->carto_key, lv_textarea_get_text(s_ta_carto), sizeof(cfg->carto_key));
     strlcpy(cfg->tile_url, lv_textarea_get_text(s_ta_tileurl), sizeof(cfg->tile_url));
     cfg->amb_style = (uint8_t)lv_dropdown_get_selected(s_dd_amb_style);
+    cfg->idle_mode = (uint8_t)lv_dropdown_get_selected(s_dd_idle);
     cfg->map_light = lv_obj_has_state(s_sw_map_light, LV_STATE_CHECKED);
     cfg->retro_map = lv_obj_has_state(s_sw_retro_map, LV_STATE_CHECKED);
     cfg->smooth_motion = lv_obj_has_state(s_sw_smooth, LV_STATE_CHECKED);
@@ -934,6 +935,10 @@ void ui_settings_open(void)
     s_sw_clk12 = add_switch(p, L()->clk12_lbl, 0, 648, cfg->clock_12h);
     s_sw_smooth = add_switch(p, L()->smooth_motion_lbl, 0, 700, cfg->smooth_motion);
     s_sw_wake = add_switch(p, L()->wake_display_lbl, 0, 752, cfg->wake_display);
+    add_label(p, L()->idle_mode_lbl, 380, 746);
+    s_dd_idle = add_dropdown(p, 380, 770, 300, NULL);
+    lv_dropdown_set_options(s_dd_idle, L()->idle_mode_opts);
+    lv_dropdown_set_selected(s_dd_idle, cfg->idle_mode);
     add_label(p, L()->wake_radius_lbl, 0, 804);
     s_slider_wake = lv_slider_create(p);
     lv_obj_set_size(s_slider_wake, UISX(420), UISY(16));

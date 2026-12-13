@@ -7,13 +7,15 @@
 
 #include "flight_model.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
 #define SETTINGS_PATH "/assets/settings.bin"
 #define SETTINGS_MAGIC 0x414B4631u   /* "AKF1" */
-/* 9: fields left the middle of the struct, so older files cannot be read */
-#define SETTINGS_VER   9
+/* 9: fields left the middle of the struct, so older files cannot be read;
+ * 10: idle_mode at the end */
+#define SETTINGS_VER   10
 
 static settings_t s_settings;
 
@@ -66,6 +68,8 @@ void settings_load(void)
         settings_t tmp;
         if (ver == SETTINGS_VER && fread(&tmp, sizeof(tmp), 1, f) == 1) {
             s_settings = tmp;
+        } else if (ver == 9 && fread(&tmp, offsetof(settings_t, idle_mode), 1, f) == 1) {
+            memcpy(&s_settings, &tmp, offsetof(settings_t, idle_mode));
         }
     }
     if ((s_settings.show_classes & FCLS_ALL_MASK) == 0) {
