@@ -131,7 +131,7 @@ static void save_later(void)
 
 static const char *k_actions =
     "next_view,prev_view,next_ac,prev_ac,zoom_in,zoom_out,wake,"
-    "list_planes,list_ships,list_all,toggle_rain,follow_toggle,"
+    "toggle_rain,follow_toggle,"
     "alt_min_up,alt_min_down,alt_max_up,alt_max_down,"
     "brightness_up,brightness_down,screensaver,screen_off,screen_on,screen_toggle,"
     "track_toggle";
@@ -192,7 +192,6 @@ bool input_ctl_dispatch(const char *action)
     /* UI-owned actions run under the LVGL lock */
     static const char *k_ui[] = { "next_view", "prev_view", "next_ac", "prev_ac",
                                   "zoom_in", "zoom_out", "wake",
-                                  "list_planes", "list_ships", "list_all",
                                   "screensaver", "screen_off", "screen_on",
                                   "screen_toggle" };
     for (size_t i = 0; i < sizeof(k_ui) / sizeof(k_ui[0]); i++) {

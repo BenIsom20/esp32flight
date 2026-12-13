@@ -4,7 +4,7 @@
 
 #include "lvgl.h"
 
-#define THEME_COUNT 7   /* Dark, Light, Black, Nord, Solarized, Purple, Forest */
+#define THEME_COUNT 8   /* Dark, Light, Black, Nord, Solarized, Purple, Forest, Noorda */
 
 typedef struct {
     lv_color_t bg;

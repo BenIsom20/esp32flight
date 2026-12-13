@@ -9,6 +9,12 @@
 
 #include "esp_log.h"
 
+/* The bot token is part of every Telegram URL: keep it out of the log */
+static const char *log_url(const char *url)
+{
+    return strncmp(url, "https://api.telegram.org/", 25) == 0 ? "api.telegram.org" : url;
+}
+
 static const char *TAG = "http";
 
 typedef struct {
@@ -81,15 +87,15 @@ static esp_err_t finish(CURL *c, struct curl_slist *hdrs, sink_t *sink,
         sink->buf[sink->len] = '\0';
     }
     if (rc != CURLE_OK) {
-        ESP_LOGW(TAG, "%s failed: %s", url, curl_easy_strerror(rc));
+        ESP_LOGW(TAG, "%s failed: %s", log_url(url), curl_easy_strerror(rc));
         return ESP_FAIL;
     }
     if (status < 200 || status >= 300) {
-        ESP_LOGW(TAG, "%s -> HTTP %ld", url, status);
+        ESP_LOGW(TAG, "%s -> HTTP %ld", log_url(url), status);
         return ESP_ERR_HTTP_BASE + (int)status;
     }
     if (sink != NULL && sink->overflow) {
-        ESP_LOGW(TAG, "%s: response truncated at %u bytes", url,
+        ESP_LOGW(TAG, "%s: response truncated at %u bytes", log_url(url),
                  (unsigned)sink->len);
         return ESP_ERR_NO_MEM;
     }
@@ -140,11 +146,11 @@ esp_err_t http_get_stream(const char *url, const char *hdr_key, const char *hdr_
         return ESP_OK;   /* we cut it off (over HTTP/2 that reads as a recv error) */
     }
     if (rc != CURLE_OK) {
-        ESP_LOGW(TAG, "%s failed: %s", url, curl_easy_strerror(rc));
+        ESP_LOGW(TAG, "%s failed: %s", log_url(url), curl_easy_strerror(rc));
         return ESP_FAIL;
     }
     if (status < 200 || status >= 300) {
-        ESP_LOGW(TAG, "%s -> HTTP %ld", url, status);
+        ESP_LOGW(TAG, "%s -> HTTP %ld", log_url(url), status);
         return ESP_ERR_HTTP_BASE + (int)status;
     }
     return ESP_OK;

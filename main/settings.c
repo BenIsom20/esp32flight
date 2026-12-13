@@ -51,7 +51,6 @@ void settings_load(void)
     s_settings.retro_map = false;
     s_settings.amb_style = 0;
     s_settings.theme = 0;
-    s_settings.lang = 0;   /* English out of the box; 1 = Polish */
     s_settings.ota_enabled = false;   /* never persisted, armed per session */
     s_settings.cpa_alerts = true;
     s_settings.cpa_all = false;
@@ -66,12 +65,13 @@ void settings_load(void)
     s_settings.taf_enabled = false;
     s_settings.iss_enabled = false;
     s_settings.sonde_enabled = false;
-    s_settings.ships_enabled = false;
     s_settings.airspace_enabled = false;
     s_settings.openaip_key[0] = '\0';
-    s_settings.ais_key[0] = '\0';
     s_settings.carto_key[0] = '\0';
     s_settings.tile_url[0] = '\0';
+    s_settings.tg_token[0] = '\0';
+    s_settings.tg_senders[0] = '\0';
+    s_settings.isoms_from[0] = '\0';
     s_settings.metric_units = false;
     s_settings.metar_decoded = false;
     s_settings.follow_mode = false;
@@ -173,10 +173,6 @@ void settings_load(void)
     if (nvs_get_u8(h, "theme", &theme) == ESP_OK) {
         s_settings.theme = theme;
     }
-    uint8_t lang = 0;
-    if (nvs_get_u8(h, "lang", &lang) == ESP_OK) {
-        s_settings.lang = lang;
-    }
     get_str(h, "ntfy", s_settings.ntfy_topic, sizeof(s_settings.ntfy_topic));
     get_str(h, "mqtt", s_settings.mqtt_uri, sizeof(s_settings.mqtt_uri));
     get_str(h, "fakey", s_settings.fa_key, sizeof(s_settings.fa_key));
@@ -277,16 +273,15 @@ void settings_load(void)
     if (nvs_get_u8(h, "sonde", &b8) == ESP_OK) {
         s_settings.sonde_enabled = b8 != 0;
     }
-    if (nvs_get_u8(h, "ships", &b8) == ESP_OK) {
-        s_settings.ships_enabled = b8 != 0;
-    }
     if (nvs_get_u8(h, "airsp", &b8) == ESP_OK) {
         s_settings.airspace_enabled = b8 != 0;
     }
     get_str(h, "oaipkey", s_settings.openaip_key, sizeof(s_settings.openaip_key));
-    get_str(h, "aiskey", s_settings.ais_key, sizeof(s_settings.ais_key));
     get_str(h, "cartokey", s_settings.carto_key, sizeof(s_settings.carto_key));
     get_str(h, "tileurl", s_settings.tile_url, sizeof(s_settings.tile_url));
+    get_str(h, "tgtoken", s_settings.tg_token, sizeof(s_settings.tg_token));
+    get_str(h, "tgsenders", s_settings.tg_senders, sizeof(s_settings.tg_senders));
+    get_str(h, "isomsfrom", s_settings.isoms_from, sizeof(s_settings.isoms_from));
     if (nvs_get_u8(h, "metric", &b8) == ESP_OK) {
         s_settings.metric_units = b8 != 0;
     }
@@ -347,9 +342,9 @@ void settings_load(void)
         }
     }
     nvs_close(h);
-    ESP_LOGI(TAG, "loaded: ssid=\"%s\" fixed_loc=%d radius=%d nm lang=%d theme=%d",
+    ESP_LOGI(TAG, "loaded: ssid=\"%s\" fixed_loc=%d radius=%d nm theme=%d",
              s_settings.wifi_ssid, s_settings.use_fixed_loc, s_settings.radius_nm,
-             s_settings.lang, s_settings.theme);
+             s_settings.theme);
 }
 
 esp_err_t settings_save(void)
@@ -382,7 +377,6 @@ esp_err_t settings_save(void)
     nvs_set_str(h, "inputmap", s_settings.input_map);
     nvs_set_u8(h, "amb_style", s_settings.amb_style);
     nvs_set_u8(h, "theme", (uint8_t)s_settings.theme);
-    nvs_set_u8(h, "lang", (uint8_t)s_settings.lang);
     nvs_set_str(h, "ntfy", s_settings.ntfy_topic);
     nvs_set_str(h, "mqtt", s_settings.mqtt_uri);
     nvs_set_str(h, "fakey", s_settings.fa_key);
@@ -419,12 +413,13 @@ esp_err_t settings_save(void)
     nvs_set_u8(h, "taf", s_settings.taf_enabled ? 1 : 0);
     nvs_set_u8(h, "iss", s_settings.iss_enabled ? 1 : 0);
     nvs_set_u8(h, "sonde", s_settings.sonde_enabled ? 1 : 0);
-    nvs_set_u8(h, "ships", s_settings.ships_enabled ? 1 : 0);
     nvs_set_u8(h, "airsp", s_settings.airspace_enabled ? 1 : 0);
     nvs_set_str(h, "oaipkey", s_settings.openaip_key);
-    nvs_set_str(h, "aiskey", s_settings.ais_key);
     nvs_set_str(h, "cartokey", s_settings.carto_key);
     nvs_set_str(h, "tileurl", s_settings.tile_url);
+    nvs_set_str(h, "tgtoken", s_settings.tg_token);
+    nvs_set_str(h, "tgsenders", s_settings.tg_senders);
+    nvs_set_str(h, "isomsfrom", s_settings.isoms_from);
     nvs_set_u8(h, "metric", s_settings.metric_units ? 1 : 0);
     nvs_set_u8(h, "mdec", s_settings.metar_decoded ? 1 : 0);
     nvs_set_u8(h, "follow", s_settings.follow_mode ? 1 : 0);

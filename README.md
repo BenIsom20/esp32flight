@@ -51,16 +51,15 @@ No board at hand? The same radar also ships as an [Android app](#android-app).
 - Flight details: airline, route with cities, country flags and local airport times, progress bar, ETA and local arrival time, squawk, ADS-B category, aircraft photo (planespotters.net)
 - Spotter line: which way to look (compass + elevation) and a flyover prediction ("passes you in ~3 min at 1.2 km")
 - Five views: list + details, ambient auto-cycling mode, radar on a real map of your area with runway strips of nearby airports, session stats (hourly chart, top airlines, daily records, METAR raw or decoded), retro CRT radar
-- Optional extra objects on the radar: the ISS when it crosses your area, weather balloons from the SondeHub network, AIS ships (own free key) with a full detail card (type, destination, speed), and airspace outlines (CTR/TMA/danger, own free openAIP key)
+- Optional extra objects on the radar: the ISS when it crosses your area, weather balloons from the SondeHub network, and airspace outlines (CTR/TMA/danger, own free openAIP key)
 - Satellites you can see after dusk, computed on the device (SGP4) from CelesTrak data, with a push before high ISS, Tiangong and Hubble passes; aurora alerts from the NOAA K index for your latitude; winds aloft at cruise level on the stats view
-- List content toggle when ships are on: planes only, ships only or everything; tap any plane or ship on the map for details
 - Aviation or metric units (ft/kt or m and km/h), one switch
 - Full-screen route map with the great-circle track, swipe pan and zoom, flight trails
 - Map screensaver after idle: your observation circle, every aircraft in range, clock and weather; tap a plane for its route
 - Aircraft class filter: pick any mix of airliners, light aircraft, helicopters, military and others; the class colors the type code in the list
 - **Window view** filter: only the traffic you can actually see from a window, by compass sector and minimum height above the horizon (Earth curvature included)
 - Full aircraft model names ("BOEING 737-800") for every aircraft from a bundled ICAO type table, whatever the data source sends
-- Night mode, 7 color themes, English, Polish and Hungarian UI, 24 h or 12 h AM/PM clock, all settings on the touchscreen; auto-cycling can be turned off to follow one flight, or the details can stay on the nearest aircraft
+- Night mode, 8 color themes, 24 h or 12 h AM/PM clock, all settings on the touchscreen; auto-cycling can be turned off to follow one flight, or the details can stay on the nearest aircraft
 - **Track a flight**: enter a callsign or registration (in the web panel or on the device) and the screen follows that one flight anywhere in the world, e.g. family on board, with a push when it takes off and when it lands; stop it and your own sky is back
 - Optional **smooth motion** (aircraft glide between updates instead of jumping every 8 s) and **altitude-colored trails** of the last ~15 minutes on the radar, the sky screensaver and the route map
 - Radar and sky screensaver fill the whole screen with traffic, not just your radius; tap any plane or airport tag for a detail card at the bottom (both switchable)
@@ -84,7 +83,7 @@ No board at hand? The same radar also ships as an [Android app](#android-app).
 - MQTT with Home Assistant auto-discovery (aircraft sensors, FlightAware calls and cost this month, a screen on/off switch, a screensaver button, plus the backlight as a dimmable HA light on boards with brightness control enabled), generic JSON webhooks, alert history on flash
 - **Physical controls**: buttons and rotary encoders on a cheap PCF8574/MCP23017 I2C expander (or free GPIOs where a board has them) mapped to actions like view switching, radar zoom, altitude limits or brightness - configured in the web panel with a learn mode; custom decks can drive the same actions over HTTP (`/api/input`)
 
-**Web panel** at `http://esp32flight.local`
+**Web panel** at `http://cadar.local`
 
 - Tabs: Live (track-a-flight card, Leaflet map with trails and flags, flight table), History (spotting log with CSV export, alert history), Settings (full config with per-field help, FlightAware usage and cost), API (built-in reference)
 - Follows your system light or dark mode, works on a phone
@@ -107,6 +106,19 @@ The same radar, compiled for Android from the same core sources, so every featur
 All optional, configured in the web panel (Settings tab) or on the device (gear icon, Integrations tab). Empty field = feature off.
 
 <details>
+<summary><b>Family messages (the Isoms airline)</b></summary>
+
+Messages to a private Telegram bot arrive as gold planes from Isoms International. A message stays sealed until its flight lands 15 minutes later (`/urgent text`: one minute); the sender hears about the departure and when it was opened. Opened ones stay in the logbook, up to 100 flights.
+
+1. In Telegram, send `/newbot` to [@BotFather](https://t.me/BotFather) and copy the token.
+2. Enter it as **Telegram bot token** (device: gear icon, Integrations) and save. Never put it in a source file.
+3. Everyone in the family writes to the bot once; it answers with their ID. List them under **Approved senders**: `123456789=Mom, 987654321=Dad`.
+4. Optional: where the flights start, as `lat, lon`.
+
+Text only. Telegram keeps unread messages for 24 hours, so what is sent while the device is off for longer is lost. Only one device can use a bot. The flights are kept apart from real traffic (`isoms.c`, `ui_isoms.c`, `telegram.c`): they never reach lookups, statistics, logs, MQTT or alerts.
+</details>
+
+<details>
 <summary><b>Push notifications to your phone (ntfy.sh)</b></summary>
 
 Free, no account needed.
@@ -121,7 +133,7 @@ You will get a push for emergency squawks (7500/7600/7700), watchlist aircraft e
 <details>
 <summary><b>Home Assistant / MQTT</b></summary>
 
-Enter your broker URI as **MQTT broker**, e.g. `mqtt://user:password@192.168.1.10:1883`. The device announces itself via MQTT discovery, so an "esp32flight" device appears in Home Assistant automatically with sensors: nearest aircraft (callsign, route, distance), aircraft count and session unique count, FlightAware calls and estimated cost this month, plus a **Screen** switch (backlight off/on, stays off until a tap or "on") and a **Start screensaver** button for automations. No YAML needed.
+Enter your broker URI as **MQTT broker**, e.g. `mqtt://user:password@192.168.1.10:1883`. The device announces itself via MQTT discovery, so a "Cadar" device appears in Home Assistant automatically with sensors: nearest aircraft (callsign, route, distance), aircraft count and session unique count, FlightAware calls and estimated cost this month, plus a **Screen** switch (backlight off/on, stays off until a tap or "on") and a **Start screensaver** button for automations. No YAML needed.
 </details>
 
 <details>
@@ -191,7 +203,6 @@ With a panel password set, every endpoint requires Basic Auth: `curl -u admin:PA
 | Satellite orbits (optional) | [CelesTrak](https://celestrak.org) GP data, propagated on the device |
 | K index (optional aurora alerts) | [NOAA SWPC](https://www.swpc.noaa.gov) |
 | Radiosondes | [SondeHub](https://sondehub.org) community network |
-| Ships (AIS, optional, own free key) | [aisstream.io](https://aisstream.io) |
 | Airspace outlines (optional, own free key) | [openAIP](https://www.openaip.net) |
 | IP geolocation | [ip-api.com](https://ip-api.com) |
 | Aircraft photos | [planespotters.net](https://www.planespotters.net) (photographer credited on screen), fallback airport-data.com via adsbdb |

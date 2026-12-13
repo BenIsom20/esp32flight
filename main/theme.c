@@ -11,6 +11,7 @@ static const struct {
     /* Solarized */ { 0x002b36, 0x073642, 0x0a4250, 0x1c6ea4, 0x2aa198, 0xfdf6e3, 0x839496 },
     /* Purple    */ { 0x12081f, 0x1d1130, 0x2a1a44, 0x5b2d91, 0xb388ff, 0xefe9f7, 0x8f7fae },
     /* Forest    */ { 0x0c1510, 0x15241b, 0x1d3226, 0x2e6b45, 0x5dd39e, 0xe8f5ee, 0x7fa38f },
+    /* Noorda    */ { 0x211818, 0x2b2323, 0x3a2f2f, 0x8a4a35, 0xd98a6c, 0xf7f1ee, 0xb3a29e },
 };
 
 const app_theme_t *app_theme(void)
@@ -37,7 +38,7 @@ const app_theme_t *app_theme(void)
 
 const char *theme_names_option_string(void)
 {
-    return "Dark\nLight\nBlack\nNord\nSolarized\nPurple\nForest";
+    return "Dark\nLight\nBlack\nNord\nSolarized\nPurple\nForest\nNoorda";
 }
 
 lv_color_t alt_color(int alt_ft, bool on_ground)

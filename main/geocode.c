@@ -35,13 +35,9 @@ esp_err_t geocode_search(const char *query, geocode_result_t *results, int max, 
     char encoded[96];
     url_encode(query, encoded, sizeof(encoded));
     char url[224];
-    /* the catalogue matches native names only under the right language:
-       "warszawa" with language=en finds just a district in Ohio */
-    int li = settings_get()->lang;
-    const char *lang = li == 1 ? "pl" : li == 2 ? "hu" : "en";
     snprintf(url, sizeof(url),
-             "https://geocoding-api.open-meteo.com/v1/search?name=%s&count=%d&language=%s&format=json",
-             encoded, max, lang);
+             "https://geocoding-api.open-meteo.com/v1/search?name=%s&count=%d&language=en&format=json",
+             encoded, max);
 
     char *buf = malloc(16 * 1024);
     if (buf == NULL) {
@@ -98,15 +94,14 @@ esp_err_t geocode_reverse(double lat, double lon, char *city, size_t city_len)
     }
     city[0] = '\0';
 
-    /* zoom=10 resolves to city/town granularity. Ask for names in the UI
-     * language (with English fallback): accept-language=local returns the
-     * native script, and the bundled fonts only cover Latin, so a fixed
+    /* zoom=10 resolves to city/town granularity. Ask for English
+     * names: accept-language=local returns the native script, and the bundled fonts only cover Latin, so a fixed
      * location in Taipei used to render as tofu boxes in the header. */
     char url[192];
     snprintf(url, sizeof(url),
              "https://nominatim.openstreetmap.org/reverse"
-             "?lat=%.4f&lon=%.4f&format=jsonv2&zoom=10&accept-language=%s",
-             lat, lon, settings_get()->lang == 1 ? "pl,en" : settings_get()->lang == 2 ? "hu,en" : "en");
+             "?lat=%.4f&lon=%.4f&format=jsonv2&zoom=10&accept-language=en",
+             lat, lon);
 
     char *buf = malloc(8 * 1024);
     if (buf == NULL) {

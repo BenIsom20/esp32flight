@@ -19,6 +19,8 @@
 #include "flight_data.h"
 #include "geolocate.h"
 #include "geocode.h"
+#include "isoms.h"
+#include "telegram.h"
 #include "airlines.h"
 #include "lvgl_port.h"
 #include "routes.h"
@@ -37,7 +39,6 @@
 #include "metar.h"
 #include "extras.h"
 #include "sky.h"
-#include "ships.h"
 #include "airspace.h"
 #include "regcountry.h"
 #include "trails.h"
@@ -198,7 +199,7 @@ static void stats_update(const aircraft_list_t *list)
                          ac->type_icao[0] ? ac->type_icao : "?",
                          ac->military ? "military" : "watchlist",
                          ac->alt_baro_ft, ac->dist_nm * 1.852);
-                notify_send("esp32flight: interesting aircraft", msg);
+                notify_send("Cadar: interesting aircraft", msg);
             }
         }
         if (ac->alt_baro_ft > s_stats.max_alt_ft) {
@@ -238,7 +239,7 @@ static void maybe_notify_emergency(const aircraft_t *ac)
     char msg[96];
     snprintf(msg, sizeof(msg), "%s squawking %s, %d ft, %.1f km away",
              id, ac->squawk, ac->alt_baro_ft, ac->dist_nm * 1.852);
-    notify_send("esp32flight: EMERGENCY", msg);
+    notify_send("Cadar: EMERGENCY", msg);
 }
 
 /* Flyover prediction: push once per hex when an interesting aircraft will
@@ -286,45 +287,10 @@ static void maybe_notify_cpa(const aircraft_list_t *list, double home_lat, doubl
                  ac->callsign[0] ? ac->callsign : ac->hex,
                  ac->type_icao[0] ? ac->type_icao : "?",
                  (int)(t_s / 60), cpa_km, ac->alt_baro_ft);
-        notify_send("esp32flight: flyover incoming", msg);
+        notify_send("Cadar: flyover incoming", msg);
         ui_flyover_banner(ac->callsign[0] ? ac->callsign : ac->hex,
                           (int)(t_s / 60), cpa_km);
     }
-}
-
-/* Once a day: compare the newest GitHub release against the running build */
-static void check_updates(void)
-{
-    char *buf = heap_caps_malloc(16 * 1024, MALLOC_CAP_SPIRAM);
-    if (buf == NULL) {
-        return;
-    }
-    if (http_get_to_buffer_hdr(
-            "https://api.github.com/repos/theqkash/esp32flight/releases/latest",
-            buf, 16 * 1024, NULL,
-            "Accept", "application/vnd.github+json") == ESP_OK) {
-        cJSON *root = cJSON_Parse(buf);
-        const cJSON *tag = root ? cJSON_GetObjectItem(root, "tag_name") : NULL;
-        if (cJSON_IsString(tag)) {
-            int lmaj = 0, lmin = 0, lpat = 0, cmaj = 0, cmin = 0, cpat = 0;
-            sscanf(tag->valuestring, "v%d.%d.%d", &lmaj, &lmin, &lpat);
-            sscanf(esp_app_get_description()->version, "%d.%d.%d", &cmaj, &cmin, &cpat);
-            long latest = (long)lmaj * 1000000 + lmin * 1000 + lpat;
-            long current = (long)cmaj * 1000000 + cmin * 1000 + cpat;
-            if (latest > current) {
-                ESP_LOGI(TAG, "update available: %s (running %s)",
-                         tag->valuestring, esp_app_get_description()->version);
-                if (lvgl_port_lock(1000)) {
-                    ui_set_update_available(true, tag->valuestring);
-                    lvgl_port_unlock();
-                }
-            }
-        }
-        if (root != NULL) {
-            cJSON_Delete(root);
-        }
-    }
-    free(buf);
 }
 
 /* NULL if no emergency squawk on the list */
@@ -387,7 +353,7 @@ static void publish_web_state(const aircraft_list_t *list, const weather_t *wx,
 #ifdef APKFLIGHT
     /* no mDNS in the app - the panel is reached by ip:8080 */
 #else
-    cJSON_AddStringToObject(jn, "mdns", "esp32flight.local");
+    cJSON_AddStringToObject(jn, "mdns", "cadar.local");
 #endif
     /* ota_enabled is injected live by the /api/state handler, not cached here */
 
@@ -468,26 +434,6 @@ static void publish_web_state(const aircraft_list_t *list, const weather_t *wx,
             cJSON_AddNumberToObject(e, "vel_v", sondes[i].vel_v);
             cJSON_AddNumberToObject(e, "dist_km", (int)sondes[i].dist_km);
             cJSON_AddItemToArray(jsn, e);
-        }
-    }
-    static ship_t *ships;
-    if (ships == NULL) {
-        ships = heap_caps_malloc(MAX_SHIPS * sizeof(ship_t),
-                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    }
-    int n_ships = ships != NULL ? ships_get(ships, MAX_SHIPS) : 0;
-    if (n_ships > 0) {
-        cJSON *jsh = cJSON_AddArrayToObject(root, "ships");
-        for (int i = 0; i < n_ships; i++) {
-            cJSON *e = cJSON_CreateObject();
-            cJSON_AddStringToObject(e, "name", ships[i].name);
-            cJSON_AddNumberToObject(e, "mmsi", ships[i].mmsi);
-            cJSON_AddNumberToObject(e, "lat", ships[i].lat);
-            cJSON_AddNumberToObject(e, "lon", ships[i].lon);
-            cJSON_AddNumberToObject(e, "sog_kt", ships[i].sog_kt);
-            cJSON_AddNumberToObject(e, "cog", (int)ships[i].cog_deg);
-            cJSON_AddNumberToObject(e, "dist_km", (int)ships[i].dist_km);
-            cJSON_AddItemToArray(jsh, e);
         }
     }
 
@@ -659,7 +605,7 @@ static void track_events(const char *id, const aircraft_t *ac)
     }
     if (in_air) {
         if (!s_airborne && s_grounded_first) {
-            snprintf(title, sizeof(title), "esp32flight: %s took off", id);
+            snprintf(title, sizeof(title), "Cadar: %s took off", id);
             const route_info_t *rt = routes_get_cached(ac->callsign);
             if (rt != NULL && rt->valid && rt->destination.city[0]) {
                 snprintf(msg, sizeof(msg), "%s is in the air, heading for %s (%s).", id,
@@ -682,7 +628,7 @@ static void track_events(const char *id, const aircraft_t *ac)
         s_landed = true;
         s_airborne = false;
         s_grounded_first = true;   /* a next leg's take-off counts again */
-        snprintf(title, sizeof(title), "esp32flight: %s landed", id);
+        snprintf(title, sizeof(title), "Cadar: %s landed", id);
         snprintf(msg, sizeof(msg), ac != NULL ? "%s has landed." :
                  "%s has landed (lost from coverage on final approach).", id);
         notify_send(title, msg);
@@ -700,7 +646,6 @@ static void extras_task(void *arg)
         int64_t t0 = esp_timer_get_time();
         extras_poll(lat, lon);
         sky_poll(lat, lon);
-        ships_poll(lat, lon);
         airspace_poll(lat, lon);
         int64_t ms = (esp_timer_get_time() - t0) / 1000;
         if (ms > 10000) {
@@ -765,6 +710,7 @@ static void flight_task(void *arg)
     char city[32] = "";
     while (geolocate_get(&lat, &lon, city, sizeof(city)) != ESP_OK) {
         set_status(L()->geo_retry);
+        telegram_poll();
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
     if (city[0] == '\0') {
@@ -774,6 +720,7 @@ static void flight_task(void *arg)
 
     /* Clock + ETA follow the device's location, wherever it is */
     int home_off;
+    isoms_set_home(lat, lon, city);
     if (tz_offset_for("HOME", lat, lon, &home_off)) {
         tz_set_home_offset(home_off);
     }
@@ -806,7 +753,6 @@ static void flight_task(void *arg)
     bool first_shown = false;
     int fetch_attempts = 0;
     int64_t last_weather_ms = -1;
-    int64_t last_update_check_ms = -1;
     static weather_t wx;
 #ifdef APKFLIGHT
     /* App build applies settings live (no restart): re-resolve location and
@@ -838,6 +784,7 @@ static void flight_task(void *arg)
                     strlcpy(city, ncity, sizeof(city));
                 }
                 int off;
+                isoms_set_home(lat, lon, city);
                 char tzkey[12];   /* fresh key per change: skip the tz cache */
                 snprintf(tzkey, sizeof(tzkey), "HOME%u", cfg_gen);
                 if (tz_offset_for(tzkey, lat, lon, &off)) {
@@ -1162,12 +1109,6 @@ static void flight_task(void *arg)
             }
         }
 
-        /* Housekeeping after the aircraft are on screen (still gated by
-         * primed so a dead link does not starve the first fetch retries). */
-        if (primed && (last_update_check_ms < 0 || tick_ms - last_update_check_ms > 24LL * 3600 * 1000)) {
-            check_updates();
-            last_update_check_ms = tick_ms;
-        }
         /* Weather for the header, refreshed every 15 min */
         int64_t now_ms = esp_timer_get_time() / 1000;
         if (primed && (last_weather_ms < 0 || now_ms - last_weather_ms > 15 * 60 * 1000)) {
@@ -1217,6 +1158,8 @@ static void flight_task(void *arg)
              * instead of leaving the header without weather for 15 */
             last_weather_ms = wx_fetched ? now_ms : now_ms - 13 * 60 * 1000;
         }
+        /* family messages take their turn with the other downloads */
+        telegram_poll();
         if (primed) {
             /* the optional layers run in their own task: their first
              * fetches (ISS elements, sondes, satellites) took 90 s on an

@@ -42,3 +42,7 @@ sdkconfig.guition
 sdkconfig.sunton43
 sdkconfig.sunton43r
 logs-04*/
+
+# local Claude Code notes, not shared
+CLAUDE.md
+feature-tracker/

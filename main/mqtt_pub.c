@@ -101,7 +101,7 @@ static void publish_discovery(void)
                  "%s%s%s"
                  "\"unique_id\":\"esp32flight_%s\","
                  "\"device\":{\"identifiers\":[\"esp32flight\"],"
-                 "\"name\":\"esp32flight\",\"manufacturer\":\"theqkash\","
+                 "\"name\":\"Cadar\",\"manufacturer\":\"theqkash\","
                  "\"model\":\"%s\"}}",
                  sensors[i].name, sensors[i].tpl,
                  sensors[i].unit ? "\"unit_of_measurement\":\"" : "",
@@ -125,7 +125,7 @@ static void publish_discovery(void)
                  "\"brightness_scale\":100,"
                  "\"unique_id\":\"esp32flight_backlight\","
                  "\"device\":{\"identifiers\":[\"esp32flight\"],"
-                 "\"name\":\"esp32flight\",\"manufacturer\":\"theqkash\","
+                 "\"name\":\"Cadar\",\"manufacturer\":\"theqkash\","
                  "\"model\":\"%s\"}}", model);
         esp_mqtt_client_publish(s_client, BL_CONFIG_TOPIC, payload, 0, 1, 1);
         esp_mqtt_client_subscribe(s_client, BL_SET_TOPIC, 0);
@@ -142,7 +142,7 @@ static void publish_discovery(void)
                  "\"state_topic\":\"" SCR_STATE_TOPIC "\","
                  "\"unique_id\":\"esp32flight_screen\","
                  "\"device\":{\"identifiers\":[\"esp32flight\"],"
-                 "\"name\":\"esp32flight\",\"manufacturer\":\"theqkash\","
+                 "\"name\":\"Cadar\",\"manufacturer\":\"theqkash\","
                  "\"model\":\"%s\"}}", model);
         esp_mqtt_client_publish(s_client, SCR_CONFIG_TOPIC, payload, 0, 1, 1);
         snprintf(payload, sizeof(payload),
@@ -150,7 +150,7 @@ static void publish_discovery(void)
                  "\"command_topic\":\"" SAVER_SET_TOPIC "\","
                  "\"unique_id\":\"esp32flight_screensaver\","
                  "\"device\":{\"identifiers\":[\"esp32flight\"],"
-                 "\"name\":\"esp32flight\",\"manufacturer\":\"theqkash\","
+                 "\"name\":\"Cadar\",\"manufacturer\":\"theqkash\","
                  "\"model\":\"%s\"}}", model);
         esp_mqtt_client_publish(s_client, SAVER_CONFIG_TOPIC, payload, 0, 1, 1);
         esp_mqtt_client_subscribe(s_client, SCR_SET_TOPIC, 0);

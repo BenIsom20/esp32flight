@@ -5,6 +5,12 @@
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
 
+/* The bot token is part of every Telegram URL: keep it out of the log */
+static const char *log_url(const char *url)
+{
+    return strncmp(url, "https://api.telegram.org/", 25) == 0 ? "api.telegram.org" : url;
+}
+
 static const char *TAG = "http";
 
 typedef struct {
@@ -82,15 +88,15 @@ static esp_err_t get_with_hdr_t(const char *url, char *buf, size_t buf_size, siz
     }
 
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "GET %s failed: %s", url, esp_err_to_name(err));
+        ESP_LOGW(TAG, "GET %s failed: %s", log_url(url), esp_err_to_name(err));
         return err;
     }
     if (status < 200 || status >= 300) {
-        ESP_LOGW(TAG, "GET %s -> HTTP %d: %.160s", url, status, buf);
+        ESP_LOGW(TAG, "GET %s -> HTTP %d: %.160s", log_url(url), status, buf);
         return ESP_ERR_HTTP_BASE + status;
     }
     if (sink.overflow) {
-        ESP_LOGW(TAG, "GET %s: response truncated at %u bytes", url, (unsigned)sink.len);
+        ESP_LOGW(TAG, "GET %s: response truncated at %u bytes", log_url(url), (unsigned)sink.len);
         return ESP_ERR_NO_MEM;
     }
     return ESP_OK;
@@ -114,7 +120,7 @@ esp_err_t http_get_stream(const char *url, const char *hdr_key, const char *hdr_
     }
     esp_err_t err = esp_http_client_open(client, 0);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "GET %s failed: %s", url, esp_err_to_name(err));
+        ESP_LOGW(TAG, "GET %s failed: %s", log_url(url), esp_err_to_name(err));
         esp_http_client_cleanup(client);
         return err;
     }
@@ -123,7 +129,7 @@ esp_err_t http_get_stream(const char *url, const char *hdr_key, const char *hdr_
     } else {
         int status = esp_http_client_get_status_code(client);
         if (status < 200 || status >= 300) {
-            ESP_LOGW(TAG, "GET %s -> HTTP %d", url, status);
+            ESP_LOGW(TAG, "GET %s -> HTTP %d", log_url(url), status);
             err = ESP_ERR_HTTP_BASE + status;
         }
     }
@@ -131,11 +137,11 @@ esp_err_t http_get_stream(const char *url, const char *hdr_key, const char *hdr_
     while (err == ESP_OK) {
         int n = esp_http_client_read(client, chunk, sizeof(chunk));
         if (n < 0) {
-            ESP_LOGW(TAG, "GET %s: read failed", url);
+            ESP_LOGW(TAG, "GET %s: read failed", log_url(url));
             err = ESP_FAIL;
         } else if (n == 0) {
             if (!esp_http_client_is_complete_data_received(client)) {
-                ESP_LOGW(TAG, "GET %s: body cut short", url);
+                ESP_LOGW(TAG, "GET %s: body cut short", log_url(url));
                 err = ESP_FAIL;
             }
             break;
@@ -180,11 +186,11 @@ esp_err_t http_post_to_buffer_t(const char *url, const char *body,
 
     buf[sink.len] = '\0';
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "POST %s failed: %s", url, esp_err_to_name(err));
+        ESP_LOGW(TAG, "POST %s failed: %s", log_url(url), esp_err_to_name(err));
         return err;
     }
     if (status < 200 || status >= 300) {
-        ESP_LOGW(TAG, "POST %s -> HTTP %d", url, status);
+        ESP_LOGW(TAG, "POST %s -> HTTP %d", log_url(url), status);
         return ESP_ERR_HTTP_BASE + status;
     }
     return ESP_OK;
@@ -293,7 +299,7 @@ retry_fresh:
         /* an HTTP-level answer (adsbdb says 404 for "no route" dozens of
          * times a session) is a healthy connection: keep it - tearing it
          * down made every enrichment miss cost a fresh TLS handshake */
-        ESP_LOGW(TAG, "GET(ka) %s -> HTTP %d", url, status);
+        ESP_LOGW(TAG, "GET(ka) %s -> HTTP %d", log_url(url), status);
         return ESP_ERR_HTTP_BASE + status;
     }
     /* transport trouble: drop the cached connection, start clean next time */
@@ -309,14 +315,14 @@ retry_fresh:
             reused = false;
             goto retry_fresh;
         }
-        ESP_LOGW(TAG, "GET(ka) %s failed: %s", url, esp_err_to_name(err));
+        ESP_LOGW(TAG, "GET(ka) %s failed: %s", log_url(url), esp_err_to_name(err));
         return err;
     }
     if (sink->overflow) {
-        ESP_LOGW(TAG, "GET(ka) %s: response truncated at %u bytes", url,
+        ESP_LOGW(TAG, "GET(ka) %s: response truncated at %u bytes", log_url(url),
                  (unsigned)sink->len);
         return ESP_ERR_NO_MEM;
     }
-    ESP_LOGW(TAG, "GET(ka) %s -> HTTP %d", url, status);
+    ESP_LOGW(TAG, "GET(ka) %s -> HTTP %d", log_url(url), status);
     return ESP_ERR_HTTP_BASE + status;
 }

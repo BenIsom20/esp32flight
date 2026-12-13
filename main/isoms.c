@@ -1,0 +1,629 @@
+#include "isoms.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+
+#include "geo_math.h"
+#include "settings.h"
+#include "tilemap.h"
+
+static const char *TAG = "isoms";
+
+/* One append-only file: a record per flight, then a small record whenever
+ * its state changes. A power cut can only damage the last record, which the
+ * checksum finds. Once it is mostly old news the file is written afresh. */
+#define STORE_PATH  "/assets/isoms.log"
+#define STORE_TMP   "/assets/isoms.tmp"
+#define STORE_SLACK (32 * 1024)
+#define REC_MAGIC   0x314D5349u   /* "ISM1" */
+#define REC_FLIGHT  1u
+#define REC_STATE   2u
+#define SUM_SEED    2166136261u
+#define TEXT_MAX    (16 * 1024)   /* 4096 characters never need this much */
+
+#define F_LANDED    1u
+#define F_OPENED    2u
+#define F_DEP_SENT  4u            /* "has departed" went out */
+#define F_OPEN_SENT 8u            /* "opened your message" went out */
+
+typedef struct {
+    uint32_t magic, type, len, sum;
+} rec_head_t;
+
+typedef struct {                  /* on flash; the text with its NUL follows */
+    int64_t  dep, update_id, chat_id, msg_id;
+    uint32_t no, flags;
+    int32_t  dur_s;
+    char     sender[24];
+    uint32_t pad;
+} rec_flight_t;
+
+typedef struct {
+    uint32_t no, flags;
+} rec_state_t;
+
+typedef struct {
+    rec_flight_t r;
+    uint32_t     saved_flags;
+    char        *text;
+} entry_t;
+
+static entry_t *s_e;              /* oldest first, PSRAM */
+static int      s_n;
+static uint32_t s_last_no;
+static volatile uint32_t s_gen;
+static double   s_home_lat, s_home_lon;
+static bool     s_home_ok;
+static char     s_city[32];
+
+/* s_mux guards the list and is only held for moments, the UI takes it.
+ * s_file guards the file and every change of s_n or a text pointer; it may
+ * be held through slow flash writes. Order: s_file, then s_mux. */
+static SemaphoreHandle_t s_mux, s_file;
+static size_t s_file_size;
+static bool   s_rewrite;          /* the file has to be written afresh */
+
+static void lock(void)   { xSemaphoreTake(s_mux, portMAX_DELAY); }
+static void unlock(void) { xSemaphoreGive(s_mux); }
+
+static int64_t clock_now(void)
+{
+    time_t t = time(NULL);
+    return t > 1600000000 ? (int64_t)t : 0;
+}
+
+/* ---------- storage ---------- */
+
+static uint32_t fnv(uint32_t h, const void *p, size_t n)
+{
+    const uint8_t *b = p;
+    while (n-- > 0) {
+        h = (h ^ *b++) * 16777619u;
+    }
+    return h;
+}
+
+static bool put_rec(FILE *f, uint32_t type, const void *a, size_t na, const void *b, size_t nb)
+{
+    rec_head_t h = { REC_MAGIC, type, (uint32_t)(na + nb), SUM_SEED };
+    h.sum = fnv(fnv(h.sum, a, na), b, nb);
+    return fwrite(&h, sizeof(h), 1, f) == 1 && fwrite(a, na, 1, f) == 1 &&
+           (nb == 0 || fwrite(b, nb, 1, f) == 1);
+}
+
+/* s_file held */
+static bool rewrite_file(void)
+{
+    FILE *f = fopen(STORE_TMP, "wb");
+    if (f == NULL) {
+        return false;
+    }
+    bool ok = true;
+    size_t size = 0;
+    for (int i = 0; i < s_n && ok; i++) {
+        lock();
+        rec_flight_t r = s_e[i].r;
+        unlock();
+        size_t tl = strlen(s_e[i].text) + 1;
+        ok = put_rec(f, REC_FLIGHT, &r, sizeof(r), s_e[i].text, tl);
+        size += sizeof(rec_head_t) + sizeof(r) + tl;
+        s_e[i].saved_flags = r.flags;
+    }
+    ok = fclose(f) == 0 && ok;
+    if (!ok) {
+        unlink(STORE_TMP);
+        for (int i = 0; i < s_n; i++) {
+            s_e[i].saved_flags = ~0u;   /* unknown: save them again */
+        }
+        return false;
+    }
+    unlink(STORE_PATH);   /* SPIFFS does not rename over a file */
+    if (rename(STORE_TMP, STORE_PATH) != 0) {
+        return false;     /* load_file() picks up the temporary file */
+    }
+    s_file_size = size;
+    s_rewrite = false;
+    return true;
+}
+
+/* s_file held */
+static bool append_rec(uint32_t type, const void *a, size_t na, const void *b, size_t nb)
+{
+    if (s_rewrite && !rewrite_file()) {
+        return false;     /* a record behind a damaged one would be lost */
+    }
+    FILE *f = fopen(STORE_PATH, "ab");
+    if (f == NULL) {
+        return false;
+    }
+    bool ok = put_rec(f, type, a, na, b, nb);
+    ok = fclose(f) == 0 && ok;
+    if (ok) {
+        s_file_size += sizeof(rec_head_t) + na + nb;
+    } else {
+        s_rewrite = true;
+    }
+    return ok;
+}
+
+/* Full logbook: the oldest flight she has read makes room. s_file held */
+static bool make_room(void)
+{
+    if (s_n < ISOMS_MAX) {
+        return true;
+    }
+    for (int i = 0; i < s_n; i++) {
+        if (s_e[i].r.flags & F_OPENED) {
+            lock();
+            char *text = s_e[i].text;
+            memmove(&s_e[i], &s_e[i + 1], (size_t)(s_n - i - 1) * sizeof(*s_e));
+            s_n--;
+            s_gen++;
+            unlock();
+            free(text);
+            return true;
+        }
+    }
+    return false;
+}
+
+static char *psram_copy(const char *text)
+{
+    size_t n = strlen(text) + 1;
+    char *p = heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_8BIT);
+    if (p != NULL) {
+        memcpy(p, text, n);
+    }
+    return p;
+}
+
+/* s_file held */
+static bool push_entry(const rec_flight_t *r, const char *text)
+{
+    if (!make_room()) {
+        return false;
+    }
+    char *copy = psram_copy(text);
+    if (copy == NULL) {
+        return false;
+    }
+    lock();
+    entry_t *e = &s_e[s_n++];
+    e->r = *r;
+    e->r.sender[sizeof(e->r.sender) - 1] = '\0';
+    e->saved_flags = r->flags;
+    e->text = copy;
+    if (r->no > s_last_no) {
+        s_last_no = r->no;
+    }
+    s_gen++;
+    unlock();
+    return true;
+}
+
+static void load_file(void)
+{
+    FILE *f = fopen(STORE_PATH, "rb");
+    if (f == NULL) {
+        /* the power went between the two steps of rewrite_file() */
+        if (rename(STORE_TMP, STORE_PATH) != 0 || (f = fopen(STORE_PATH, "rb")) == NULL) {
+            return;
+        }
+    }
+    const size_t cap = sizeof(rec_flight_t) + TEXT_MAX;
+    uint8_t *buf = heap_caps_malloc_prefer(cap, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT,
+                                           MALLOC_CAP_8BIT);
+    rec_head_t h;
+    size_t got;
+    while (buf != NULL && (got = fread(&h, 1, sizeof(h), f)) > 0) {
+        if (got != sizeof(h) || h.magic != REC_MAGIC || h.len > cap ||
+            fread(buf, 1, h.len, f) != h.len || fnv(SUM_SEED, buf, h.len) != h.sum) {
+            ESP_LOGW(TAG, "damaged record at the end of the store, dropped");
+            s_rewrite = true;
+            break;
+        }
+        s_file_size += sizeof(h) + h.len;
+        if (h.type == REC_FLIGHT && h.len > sizeof(rec_flight_t) && buf[h.len - 1] == '\0') {
+            rec_flight_t r;
+            memcpy(&r, buf, sizeof(r));
+            push_entry(&r, (const char *)buf + sizeof(r));
+        } else if (h.type == REC_STATE && h.len == sizeof(rec_state_t)) {
+            rec_state_t st;
+            memcpy(&st, buf, sizeof(st));
+            for (int i = 0; i < s_n; i++) {
+                if (s_e[i].r.no == st.no) {
+                    s_e[i].r.flags = s_e[i].saved_flags = st.flags;
+                }
+            }
+        }
+    }
+    free(buf);
+    fclose(f);
+    ESP_LOGI(TAG, "%d flights in the logbook, last number %u", s_n, (unsigned)s_last_no);
+}
+
+void isoms_init(void)
+{
+    if (s_e != NULL) {
+        return;
+    }
+    s_mux = xSemaphoreCreateMutex();
+    s_file = xSemaphoreCreateMutex();
+    s_e = heap_caps_calloc(ISOMS_MAX, sizeof(*s_e), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s_e != NULL) {
+        load_file();
+    } else {
+        ESP_LOGE(TAG, "out of memory");
+    }
+}
+
+void isoms_save(void)
+{
+    if (s_e == NULL) {
+        return;
+    }
+    xSemaphoreTake(s_file, portMAX_DELAY);
+    size_t live = 0;
+    for (int i = 0; i < s_n; i++) {
+        live += sizeof(rec_head_t) + sizeof(rec_flight_t) + strlen(s_e[i].text) + 1;
+        lock();
+        rec_state_t st = { s_e[i].r.no, s_e[i].r.flags };
+        unlock();
+        if (st.flags != s_e[i].saved_flags) {
+            if (!append_rec(REC_STATE, &st, sizeof(st), NULL, 0)) {
+                xSemaphoreGive(s_file);
+                return;   /* the next call tries again */
+            }
+            s_e[i].saved_flags = st.flags;
+        }
+    }
+    if (s_file_size > 2 * live + STORE_SLACK) {
+        rewrite_file();
+    }
+    xSemaphoreGive(s_file);
+}
+
+isoms_add_t isoms_add(const char *sender, const char *text, int64_t dep, int32_t dur_s,
+                      int64_t update_id, int64_t chat_id, int64_t msg_id)
+{
+    if (s_e == NULL || strlen(text) >= TEXT_MAX) {
+        return ISOMS_FAILED;
+    }
+    isoms_add_t res = ISOMS_FAILED;
+    xSemaphoreTake(s_file, portMAX_DELAY);
+    /* Telegram repeats what was stored but not confirmed before a restart */
+    for (int i = 0; i < s_n; i++) {
+        if (s_e[i].r.update_id == update_id && s_e[i].r.chat_id == chat_id &&
+            s_e[i].r.msg_id == msg_id) {
+            xSemaphoreGive(s_file);
+            return ISOMS_DUPLICATE;
+        }
+    }
+    rec_flight_t r = { .dep = dep, .update_id = update_id, .chat_id = chat_id, .msg_id = msg_id,
+                       .no = s_last_no + 1, .dur_s = dur_s };
+    strlcpy(r.sender, sender, sizeof(r.sender));
+    if (make_room() && append_rec(REC_FLIGHT, &r, sizeof(r), text, strlen(text) + 1)) {
+        if (push_entry(&r, text)) {
+            ESP_LOGI(TAG, "flight %u departed", (unsigned)r.no);
+            res = ISOMS_ADDED;
+        } else {
+            s_rewrite = true;   /* not in memory: take it off the file as well */
+        }
+    }
+    xSemaphoreGive(s_file);
+    return res;
+}
+
+/* ---------- flights ---------- */
+
+/* s_mux held */
+static entry_t *find(uint32_t no)
+{
+    for (int i = 0; i < s_n; i++) {
+        if (s_e[i].r.no == no) {
+            return &s_e[i];
+        }
+    }
+    return NULL;
+}
+
+static void to_flight(const entry_t *e, isoms_flight_t *f)
+{
+    f->no = e->r.no;
+    f->dep = e->r.dep;
+    f->dur_s = e->r.dur_s;
+    f->state = (e->r.flags & F_OPENED) ? ISOMS_OPENED :
+               (e->r.flags & F_LANDED) ? ISOMS_LANDED : ISOMS_AIR;
+    memcpy(f->sender, e->r.sender, sizeof(f->sender));
+}
+
+uint32_t isoms_generation(void)
+{
+    return s_gen;
+}
+
+void isoms_tick(void)
+{
+    int64_t now = clock_now();
+    if (s_e == NULL || now == 0) {
+        return;
+    }
+    lock();
+    for (int i = 0; i < s_n; i++) {
+        rec_flight_t *r = &s_e[i].r;
+        if (!(r->flags & F_LANDED) && now >= r->dep + r->dur_s) {
+            r->flags |= F_LANDED;
+            s_gen++;
+        }
+    }
+    unlock();
+}
+
+int isoms_list(isoms_flight_t *out, int max, bool waiting)
+{
+    if (s_e == NULL) {
+        return 0;
+    }
+    int n = 0;
+    lock();
+    for (int i = s_n - 1; i >= 0 && n < max; i--) {
+        if (!waiting || !(s_e[i].r.flags & F_OPENED)) {
+            to_flight(&s_e[i], &out[n++]);
+        }
+    }
+    unlock();
+    return n;
+}
+
+bool isoms_get(uint32_t no, isoms_flight_t *out)
+{
+    if (s_e == NULL) {
+        return false;
+    }
+    lock();
+    const entry_t *e = find(no);
+    if (e != NULL) {
+        to_flight(e, out);
+    }
+    unlock();
+    return e != NULL;
+}
+
+char *isoms_text(uint32_t no)
+{
+    if (s_e == NULL) {
+        return NULL;
+    }
+    char *copy = NULL;
+    lock();
+    const entry_t *e = find(no);
+    if (e != NULL && (e->r.flags & F_LANDED)) {
+        copy = psram_copy(e->text);
+    }
+    unlock();
+    return copy;
+}
+
+bool isoms_open(uint32_t no)
+{
+    if (s_e == NULL) {
+        return false;
+    }
+    bool ok = false, fresh = false;
+    lock();
+    entry_t *e = find(no);
+    if (e != NULL && (e->r.flags & F_LANDED)) {
+        ok = true;
+        if (!(e->r.flags & F_OPENED)) {
+            e->r.flags |= F_OPENED;
+            s_gen++;
+            fresh = true;
+        }
+    }
+    unlock();
+    if (fresh) {
+        tilemap_worker_submit(isoms_save);   /* when the queue is full the poll saves it */
+    }
+    return ok;
+}
+
+int isoms_seconds_left(const isoms_flight_t *f)
+{
+    if (f->state != ISOMS_AIR) {
+        return 0;
+    }
+    int64_t now = clock_now();
+    if (now == 0) {
+        return -1;
+    }
+    int64_t left = f->dep + f->dur_s - now;
+    return left < 0 ? 0 : left > f->dur_s ? (int)f->dur_s : (int)left;
+}
+
+float isoms_progress(const isoms_flight_t *f)
+{
+    if (f->state != ISOMS_AIR) {
+        return 1.0f;
+    }
+    int left = isoms_seconds_left(f);
+    return left < 0 || f->dur_s <= 0 ? 0.0f : 1.0f - (float)left / (float)f->dur_s;
+}
+
+void isoms_set_home(double lat, double lon, const char *city)
+{
+    if (s_mux == NULL) {
+        return;
+    }
+    lock();
+    s_home_lat = lat;
+    s_home_lon = lon;
+    s_home_ok = true;
+    if (city != NULL && city[0] != '\0') {
+        strlcpy(s_city, city, sizeof(s_city));
+    }
+    s_gen++;
+    unlock();
+}
+
+const char *isoms_home_name(void)
+{
+    return s_city[0] != '\0' ? s_city : "home";
+}
+
+bool isoms_route(double *olat, double *olon, double *dlat, double *dlon)
+{
+    const settings_t *cfg = settings_get();
+    if (s_home_ok) {
+        *dlat = s_home_lat;
+        *dlon = s_home_lon;
+    } else if (cfg->use_fixed_loc) {
+        *dlat = cfg->lat;   /* no internet yet, but home is in the settings */
+        *dlon = cfg->lon;
+    } else {
+        return false;
+    }
+    /* "lat, lon" from the settings; without it somewhere well to the east */
+    char *end = NULL;
+    double la = strtod(cfg->isoms_from, &end), lo = 0;
+    bool set = end != cfg->isoms_from;
+    if (set) {
+        const char *second = end + strspn(end, " ,;");
+        lo = strtod(second, &end);
+        set = end != second && fabs(la) <= 85.0 && fabs(lo) <= 180.0 &&
+              geo_haversine_km(la, lo, *dlat, *dlon) > 1.0;
+    }
+    if (!set) {
+        la = *dlat + (*dlat > 60.0 ? -4.0 : 4.0);
+        lo = *dlon + 11.0;
+    }
+    *olat = la;
+    *olon = lo;
+    return true;
+}
+
+bool isoms_position(const isoms_flight_t *f, double *lat, double *lon, float *track)
+{
+    double ola, olo, dla, dlo;
+    if (!isoms_route(&ola, &olo, &dla, &dlo)) {
+        return false;
+    }
+    double p = isoms_progress(f);
+    geo_gc_point(ola, olo, dla, dlo, p, lat, lon);
+    /* at the very end the heading of the last stretch still counts */
+    double a = p > 0.99 ? 0.99 : p, la1, lo1, la2, lo2;
+    geo_gc_point(ola, olo, dla, dlo, a, &la1, &lo1);
+    geo_gc_point(ola, olo, dla, dlo, a + 0.01, &la2, &lo2);
+    *track = (float)geo_bearing_deg(la1, lo1, la2, lo2);
+    return true;
+}
+
+/* ---------- replies to the senders ---------- */
+
+bool isoms_next_reply(isoms_reply_t *out)
+{
+    if (s_e == NULL) {
+        return false;
+    }
+    bool hit = false;
+    lock();
+    for (int i = 0; i < s_n && !hit; i++) {
+        const entry_t *e = &s_e[i];
+        bool dep = !(e->r.flags & F_DEP_SENT);
+        if (dep || (e->r.flags & (F_OPENED | F_OPEN_SENT)) == F_OPENED) {
+            to_flight(e, &out->f);
+            out->opened = !dep;
+            out->chat_id = e->r.chat_id;
+            out->msg_id = e->r.msg_id;
+            hit = true;
+        }
+    }
+    unlock();
+    return hit;
+}
+
+void isoms_reply_done(uint32_t no, bool opened)
+{
+    lock();
+    entry_t *e = find(no);
+    if (e != NULL) {
+        e->r.flags |= opened ? F_OPEN_SENT : F_DEP_SENT;
+    }
+    unlock();
+}
+
+/* ---------- text ---------- */
+
+/* Next UTF-8 character; a broken byte counts as one to skip. */
+static const char *utf8_next(const char *s, uint32_t *cp)
+{
+    const uint8_t *u = (const uint8_t *)s;
+    int n = u[0] < 0x80 ? 0 : (u[0] & 0xE0) == 0xC0 ? 1 : (u[0] & 0xF0) == 0xE0 ? 2 :
+            (u[0] & 0xF8) == 0xF0 ? 3 : -1;
+    *cp = 0;
+    if (n < 0) {
+        return s + 1;
+    }
+    uint32_t c = n == 0 ? u[0] : u[0] & (0x3Fu >> n);
+    for (int i = 1; i <= n; i++) {
+        if ((u[i] & 0xC0) != 0x80) {
+            return s + 1;
+        }
+        c = (c << 6) | (u[i] & 0x3Fu);
+    }
+    *cp = c;
+    return s + n + 1;
+}
+
+int isoms_clean_text(const char *in, char *out, int size)
+{
+    int o = 0;
+    while (*in != '\0') {
+        const char *from = in;
+        uint32_t c;
+        in = utf8_next(in, &c);
+        const char *put = NULL;
+        int len = 0;                        /* 0: up to the NUL of put */
+        if (c == '\n' || (c >= 0x20 && c < 0x7F) || (c > 0xA0 && c <= 0x24F && c != 0xAD)) {
+            put = from;                     /* the fonts have these */
+            len = (int)(in - from);
+        } else if (c == '\t' || c == 0xA0 || (c >= 0x2000 && c <= 0x200A) || c == 0x202F) {
+            put = " ";
+        } else if (c == 0x2018 || c == 0x2019 || c == 0x2032 || c == 0x2BC) {
+            put = "'";
+        } else if (c >= 0x201C && c <= 0x201E) {
+            put = "\"";
+        } else if ((c >= 0x2010 && c <= 0x2015) || c == 0x2022) {
+            put = "-";
+        } else if (c == 0x2026) {
+            put = "...";
+        } else if (c == 0x20AC) {
+            put = "EUR";
+        }
+        if (put == NULL || (o == 0 && (*put == ' ' || *put == '\n')) ||
+            (*put == ' ' && out[o - 1] == ' ')) {   /* an emoji left a double space */
+            continue;
+        }
+        if (len == 0) {
+            len = (int)strlen(put);
+        }
+        if (o + len >= size) {
+            break;
+        }
+        memcpy(out + o, put, (size_t)len);
+        o += len;
+    }
+    while (o > 0 && (out[o - 1] == ' ' || out[o - 1] == '\n')) {
+        o--;
+    }
+    out[o] = '\0';
+    return o;
+}

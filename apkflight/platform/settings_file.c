@@ -5,7 +5,6 @@
 #include "settings.h"
 #include "faflight.h"
 
-#include <stddef.h>
 #include "flight_model.h"
 
 #include <stdio.h>
@@ -13,7 +12,8 @@
 
 #define SETTINGS_PATH "/assets/settings.bin"
 #define SETTINGS_MAGIC 0x414B4631u   /* "AKF1" */
-#define SETTINGS_VER   8
+/* 9: fields left the middle of the struct, so older files cannot be read */
+#define SETTINGS_VER   9
 
 static settings_t s_settings;
 
@@ -31,7 +31,6 @@ static void set_defaults(void)
     s_settings.radius_nm = 150;
     s_settings.hide_ground = true;
     s_settings.theme = 0;
-    s_settings.lang = 0;   /* English out of the box; 1 = Polish */
     s_settings.cpa_alerts = true;
     s_settings.night_enabled = false;
     s_settings.night_start_min = 23 * 60;
@@ -67,50 +66,6 @@ void settings_load(void)
         settings_t tmp;
         if (ver == SETTINGS_VER && fread(&tmp, sizeof(tmp), 1, f) == 1) {
             s_settings = tmp;
-        } else if (ver == 7) {
-            /* v7 = 0.4.8 layout, a prefix up to the 0.4.9 fields */
-            size_t v7 = offsetof(settings_t, smooth_motion);
-            if (fread(&tmp, 1, sizeof(tmp), f) == v7) {
-                memcpy(&s_settings, &tmp, v7);
-            }
-        } else if (ver == 6) {
-            /* v6 = 0.4.7 layout, a prefix up to the window view fields */
-            size_t v6 = offsetof(settings_t, view_enabled);
-            if (fread(&tmp, 1, sizeof(tmp), f) == v6) {
-                memcpy(&s_settings, &tmp, v6);
-            }
-        } else if (ver == 5) {
-            /* v5 = 0.4.6 layout, a prefix up to the 0.4.7 fields. Earlier
-             * v5 files (0.4.5) have another size and keep the defaults. */
-            size_t v5 = offsetof(settings_t, fa_limit);
-            if (fread(&tmp, 1, sizeof(tmp), f) == v5) {
-                memcpy(&s_settings, &tmp, v5);
-            }
-        } else if (ver == 4) {
-            /* v4 predates map_light; the old struct is a prefix */
-            size_t v4 = offsetof(settings_t, map_light);
-            if (fread(&tmp, 1, v4, f) == v4) {
-                memcpy(&s_settings, &tmp, v4);
-            }
-        } else if (ver == 3) {
-            /* v3 predates the 0.4.x additions (taf/iss/sondes/ships/keys,
-             * units, favorites); the old struct is a prefix */
-            size_t v3 = offsetof(settings_t, taf_enabled);
-            if (fread(&tmp, 1, v3, f) == v3) {
-                memcpy(&s_settings, &tmp, v3);
-            }
-        } else if (ver == 2) {
-            /* v2 predates rain_overlay/amb_style */
-            size_t v2 = offsetof(settings_t, rain_overlay);
-            if (fread(&tmp, 1, v2, f) == v2) {
-                memcpy(&s_settings, &tmp, v2);
-            }
-        } else if (ver == 1) {
-            /* v1 predates show_classes; the old struct is a prefix */
-            size_t v1 = offsetof(settings_t, show_classes);
-            if (fread(&tmp, 1, v1, f) == v1) {
-                memcpy(&s_settings, &tmp, v1);
-            }
         }
     }
     if ((s_settings.show_classes & FCLS_ALL_MASK) == 0) {

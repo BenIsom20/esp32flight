@@ -21,6 +21,7 @@
 #include "obslog.h"
 #include "alertlog.h"
 #include "settings.h"
+#include "telegram.h"
 #include "faflight.h"
 #include "input_ctl.h"
 #include "airports.h"
@@ -60,7 +61,7 @@ static bool auth_ok(httpd_req_t *req)
 static esp_err_t require_auth(httpd_req_t *req)
 {
     httpd_resp_set_status(req, "401 Unauthorized");
-    httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"esp32flight\"");
+    httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"Cadar\"");
     return httpd_resp_sendstr(req, "auth required");
 }
 
@@ -73,7 +74,7 @@ static SemaphoreHandle_t s_mux;
 static const char INDEX_HTML[] =
 "<!doctype html><html><head><meta charset='utf-8'>"
 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-"<title>esp32flight</title>"
+"<title>Cadar</title>"
 "<link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='12 12 84 84'><rect x='12' y='12' width='84' height='84' fill='%230B1612'/><path fill='%234FD69C' fill-opacity='.28' d='M54,54L54,24A30,30 0 0,1 75.21,32.79Z'/><circle cx='54' cy='54' r='30' fill='none' stroke='%234FD69C' stroke-width='2.4'/><circle cx='54' cy='54' r='15' fill='none' stroke='%234FD69C' stroke-opacity='.55' stroke-width='1.6'/><path stroke='%234FD69C' stroke-opacity='.35' stroke-width='1.2' d='M54,24L54,84M24,54L84,54'/><path fill='%23E8F1ED' transform='rotate(45 54 54)' d='M54,34C55.4,34 56.2,35.6 56.2,37.4L56.2,48L71,56.5L71,59.5L56.2,55.2L56.2,65.5L60.5,68.7L60.5,71L54,69.2L47.5,71L47.5,68.7L51.8,65.5L51.8,55.2L37,59.5L37,56.5L51.8,48L51.8,37.4C51.8,35.6 52.6,34 54,34Z'/></svg>\">"
 "<link rel='stylesheet' href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'>"
 "<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'></script>"
@@ -164,7 +165,7 @@ static const char INDEX_HTML[] =
 ".leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--card);color:var(--text)}"
 "@media (max-width:720px){.topin{padding:10px 14px}.wrap{padding:14px 14px 90px}.tabs{margin-left:0;width:100%}.tab{flex:1;padding:7px 6px}#hdr{max-width:100%}}"
 "</style></head><body>"
-"<div class='top'><div class='topin'><div class='brand'><h1><span class='mark'><svg xmlns='http://www.w3.org/2000/svg' viewBox='12 12 84 84'><rect x='12' y='12' width='84' height='84' fill='#0B1612'/><path fill='#4FD69C' fill-opacity='.28' d='M54,54L54,24A30,30 0 0,1 75.21,32.79Z'/><circle cx='54' cy='54' r='30' fill='none' stroke='#4FD69C' stroke-width='2.4'/><circle cx='54' cy='54' r='15' fill='none' stroke='#4FD69C' stroke-opacity='.55' stroke-width='1.6'/><path stroke='#4FD69C' stroke-opacity='.35' stroke-width='1.2' d='M54,24L54,84M24,54L84,54'/><path fill='#E8F1ED' transform='rotate(45 54 54)' d='M54,34C55.4,34 56.2,35.6 56.2,37.4L56.2,48L71,56.5L71,59.5L56.2,55.2L56.2,65.5L60.5,68.7L60.5,71L54,69.2L47.5,71L47.5,68.7L51.8,65.5L51.8,55.2L37,59.5L37,56.5L51.8,48L51.8,37.4C51.8,35.6 52.6,34 54,34Z'/></svg></span> esp32flight <small id='ver' style='font-size:12px;color:var(--acc)'></small></h1>"
+"<div class='top'><div class='topin'><div class='brand'><h1><span class='mark'><svg xmlns='http://www.w3.org/2000/svg' viewBox='12 12 84 84'><rect x='12' y='12' width='84' height='84' fill='#0B1612'/><path fill='#4FD69C' fill-opacity='.28' d='M54,54L54,24A30,30 0 0,1 75.21,32.79Z'/><circle cx='54' cy='54' r='30' fill='none' stroke='#4FD69C' stroke-width='2.4'/><circle cx='54' cy='54' r='15' fill='none' stroke='#4FD69C' stroke-opacity='.55' stroke-width='1.6'/><path stroke='#4FD69C' stroke-opacity='.35' stroke-width='1.2' d='M54,24L54,84M24,54L84,54'/><path fill='#E8F1ED' transform='rotate(45 54 54)' d='M54,34C55.4,34 56.2,35.6 56.2,37.4L56.2,48L71,56.5L71,59.5L56.2,55.2L56.2,65.5L60.5,68.7L60.5,71L54,69.2L47.5,71L47.5,68.7L51.8,65.5L51.8,55.2L37,59.5L37,56.5L51.8,48L51.8,37.4C51.8,35.6 52.6,34 54,34Z'/></svg></span> Cadar <small id='ver' style='font-size:12px;color:var(--acc)'></small></h1>"
 "<div id='hdr'>loading...</div></div>"
 "<div class='tabs'>"
 "<button class='tab on' id='tb_live' onclick=\"showTab('live')\">Live</button>"
@@ -192,8 +193,8 @@ static const char INDEX_HTML[] =
 "<span class='dim'>Firmware update (.bin): </span>"
 "<input type='file' id='fw'> <button id='otabtn' onclick='ota()' disabled>Flash</button> <span id='otastat' class='dim'></span>"
 "<div class='dim' style='margin-top:8px'>"
-"<a href='/screen.bmp'>screenshot</a> &middot; <a href='/api/state'>api</a> &middot; <a href='/api/log' download='esp32flight-log.tsv'>log CSV</a> &middot; <a href='/metrics'>metrics</a> &middot; "
-"<a href='https://github.com/theqkash/esp32flight'>github.com/theqkash/esp32flight</a></div></div>"
+"<a href='/screen.bmp'>screenshot</a> &middot; <a href='/api/state'>api</a> &middot; <a href='/api/log' download='cadar-log.tsv'>log CSV</a> &middot; <a href='/metrics'>metrics</a> &middot; "
+"<a href='https://github.com/theqkash/esp32flight'>based on esp32flight</a></div></div>"
 "<div class='sect'><h3>Device settings</h3>"
 "<div class='cfgcard'><h4>Network</h4><div class='grid2'>"
 "<div><label>Wi-Fi SSID</label><input id='c_ssid'>"
@@ -273,13 +274,20 @@ static const char INDEX_HTML[] =
 "<div class='help'>The Space Station as a radar object when its track crosses your area, with an above-horizon indicator.</div></div>"
 "<div><label>Weather balloons (SondeHub)</label><select id='c_sonde_enabled'><option value='0'>off</option><option value='1'>on</option></select>"
 "<div class='help'>Radiosondes tracked by the SondeHub community within 250 km.</div></div>"
-"<div><label>Ships (AIS)</label><select id='c_ships_enabled'><option value='0'>off</option><option value='1'>on</option></select>"
-"<div class='help'>Vessels near you via aisstream.io. Needs a free key (Integrations).</div></div>"
 "<div><label>TAF airport forecast</label><select id='c_taf_enabled'><option value='0'>off</option><option value='1'>on</option></select>"
 "<div class='help'>Terminal forecast for the nearest airport, shown next to the METAR.</div></div>"
 "</div></div>"
+"<div class='cfgcard'><h4>Family messages (Isoms airline)</h4><div class='grid2'>"
+"<div><label>Telegram bot token</label><input id='c_tg_token' type='password' autocomplete='new-password' placeholder='empty = keep current'>"
+"<div class='help'>Make a bot with @BotFather in Telegram and paste its token. A single space switches the messages off.</div></div>"
+"<div><label>Approved senders</label><input id='c_tg_senders' maxlength='255' placeholder='123456789=Mom, 987654321=Dad'>"
+"<div class='help'>Telegram ID=name, separated by commas. Anyone who writes to the bot and is not listed gets told their ID; it also shows below.</div></div>"
+"<div><label>Isoms International (lat, lon)</label><input id='c_isoms_from' maxlength='23' placeholder='empty = made up'>"
+"<div class='help'>Where the message flights take off.</div></div>"
+"<div><label>Status</label><div class='help' id='tg_status'></div></div>"
+"</div></div>"
 "<div class='cfgcard'><h4>Alerts</h4><div class='grid2'>"
-"<div><label>ntfy.sh topic (push to your phone)</label><input id='c_ntfy_topic' placeholder='my-secret-esp32flight-8341'>"
+"<div><label>ntfy.sh topic (push to your phone)</label><input id='c_ntfy_topic' placeholder='my-secret-cadar-8341'>"
 "<div class='help'>Free push notifications, no account needed. 1) Install the ntfy app (ntfy.sh). 2) Subscribe to a topic name you invent. 3) Enter the same name here. Alerts: emergency squawks, watchlist, flyovers.</div></div>"
 "<div><label>Flyover (CPA) alerts</label><select id='c_cpa_alerts'><option value='0'>off</option><option value='1'>on</option></select>"
 "<div class='help'>Screen banner plus push a few minutes before an aircraft passes within 5 km of you.</div></div>"
@@ -306,8 +314,7 @@ static const char INDEX_HTML[] =
 "<div class='help'>Master switch for backlight dimming. Off keeps stock full-brightness behavior on every board.</div></div>"
 "<div><label>Brightness (5-100)</label><input id='c_brightness' type='number' min='5' max='100'>"
 "<div class='help'>Needs brightness control on and a dimmable backlight; CH422G boards (Waveshare 800x480) are on/off.</div></div>"
-"<div><label>Theme</label><select id='c_theme'><option value='0'>Dark</option><option value='1'>Light</option><option value='2'>Black</option><option value='3'>Nord</option><option value='4'>Solarized</option><option value='5'>Purple</option><option value='6'>Forest</option></select></div>"
-"<div><label>Language</label><select id='c_lang'><option value='0'>English</option><option value='1'>Polski</option><option value='2'>Magyar</option></select></div>"
+"<div><label>Theme</label><select id='c_theme'><option value='0'>Dark</option><option value='1'>Light</option><option value='2'>Black</option><option value='3'>Nord</option><option value='4'>Solarized</option><option value='5'>Purple</option><option value='6'>Forest</option><option value='7'>Noorda</option></select></div>"
 "<div><label>Units</label><select id='c_metric_units'><option value='0'>aviation (ft, kt)</option><option value='1'>metric (m, km/h)</option></select></div>"
 "<div><label>Temperature</label><select id='c_temp_f'><option value='0'>\u00b0C</option><option value='1'>\u00b0F</option></select></div>"
 "<div><label>METAR style</label><select id='c_metar_decoded'><option value='0'>raw</option><option value='1'>decoded</option></select></div>"
@@ -336,8 +343,6 @@ static const char INDEX_HTML[] =
 "<div class='help' id='fa_usage'>Lookups stop when the budget is used and spread evenly over the month. 900 stays inside the free Personal credit.</div></div>"
 "<div><label>openAIP API key</label><input id='c_openaip_key'>"
 "<div class='help'>Free account at openaip.net; powers the airspace zone layer.</div></div>"
-"<div><label>aisstream.io API key</label><input id='c_ais_key'>"
-"<div class='help'>Free key at aisstream.io; powers the ship layer.</div></div>"
 "<div><label>airplanes.live API key</label><input id='c_apl_key'>"
 "<div class='help'>airplanes.live now answers only with a key, which its feeders get. With one it joins adsb.lol and adsb.fi as a third aircraft source.</div></div>"
 "<div><label>CARTO basemaps key</label><input id='c_carto_key' placeholder='blank = OSM with built-in dark style'>"
@@ -374,16 +379,16 @@ static const char INDEX_HTML[] =
 "</div>"
 "<div id='t_api' class='tabpane'>"
 "<div class='sect api'><h3>HTTP API</h3>"
-"<p class='dim'>Base URL: <code>http://esp32flight.local</code> (or the device IP). When a panel password is set, every endpoint requires HTTP Basic Auth with user <code>admin</code>: <code>curl -u admin:PASSWORD ...</code></p>"
+"<p class='dim'>Base URL: <code>http://cadar.local</code> (or the device IP). When a panel password is set, every endpoint requires HTTP Basic Auth with user <code>admin</code>: <code>curl -u admin:PASSWORD ...</code></p>"
 "<dl>"
 "<dt>GET /api/state</dt>"
 "<dd>Live state JSON, refreshed with every poll cycle (about 8 s). Fields: <code>flights[]</code> with hex, callsign, reg, cc (country), type, airline, flight_iata, lat, lon, alt_ft, gs_kt, track, dist_km, squawk, interesting, trail (list of [lat,lon]) and route {from, to, from_lat, from_lon, to_lat, to_lon, progress}; plus <code>weather</code>, <code>net</code> (ssid, rssi, ip, mdns), <code>stats</code> (unique_aircraft, max_alt_ft, hours[], top_airlines[], days[], metar, version) and the live <code>ota_enabled</code> flag."
-"<pre>curl http://esp32flight.local/api/state | jq '.flights[0]'</pre></dd>"
+"<pre>curl http://cadar.local/api/state | jq '.flights[0]'</pre></dd>"
 "<dt>GET /api/config</dt>"
-"<dd>Current settings as JSON. Passwords are never returned; <code>web_pass_set</code> only tells whether one is active.</dd>"
+"<dd>Current settings as JSON. Passwords are never returned; <code>web_pass_set</code> and <code>tg_token_set</code> only tell whether one is stored.</dd>"
 "<dt>POST /api/config</dt>"
-"<dd>JSON body with any subset of the config fields; omitted fields keep their value. The device saves to flash and restarts. Field names match the GET response, plus write-only <code>pass</code> (Wi-Fi) and <code>web_pass</code> (panel)."
-"<pre>curl -X POST http://esp32flight.local/api/config -d '{\"radius_nm\":80,\"theme\":3}'</pre></dd>"
+"<dd>JSON body with any subset of the config fields; omitted fields keep their value. The device saves to flash and restarts. Field names match the GET response, plus write-only <code>pass</code> (Wi-Fi), <code>web_pass</code> (panel) and <code>tg_token</code> (Telegram bot)."
+"<pre>curl -X POST http://cadar.local/api/config -d '{\"radius_nm\":80,\"theme\":3}'</pre></dd>"
 "<dt>GET /api/log</dt>"
 "<dd>Spotting history, one aircraft per line, tab-separated: unix epoch, ICAO hex, callsign, type, airline. Rotates at about 256 KB (current + previous file are concatenated).</dd>"
 "<dt>GET /api/airport?code=EPGD</dt>"
@@ -394,7 +399,7 @@ static const char INDEX_HTML[] =
 "<dd>Prometheus text format: <code>esp32flight_aircraft_count</code>, <code>esp32flight_unique_aircraft</code>, <code>esp32flight_max_alt_ft</code>, <code>esp32flight_nearest_km</code>, <code>esp32flight_heap_free_bytes</code>, <code>esp32flight_uptime_seconds</code>.</dd>"
 "<dt>POST /ota</dt>"
 "<dd>Firmware update: send the raw OTA .bin as the request body. Returns 403 unless updates are unlocked in the on-device settings (System tab; the switch re-locks on every restart)."
-"<pre>curl --data-binary @esp32flight-ota.bin http://esp32flight.local/ota</pre></dd>"
+"<pre>curl --data-binary @esp32flight-ota.bin http://cadar.local/ota</pre></dd>"
 "<dt>Webhook payload</dt>"
 "<dd>On every alert (emergency squawk, watchlist, flyover) the device POSTs to your webhook URL: <code>{\"source\":\"esp32flight\",\"title\":\"...\",\"message\":\"...\"}</code></dd>"
 "</dl></div>"
@@ -476,9 +481,7 @@ static const char INDEX_HTML[] =
 "if(d.iss)L.circleMarker([d.iss.lat,d.iss.lon],{radius:8,color:'#9be8ff',weight:2,fillOpacity:.5})"
 ".addTo(layer).bindPopup(`<b>ISS</b><br>${d.iss.alt_km} km \u00B7 elev ${d.iss.elev_deg}\u00B0`);"
 "(d.sondes||[]).forEach(sn=>L.circleMarker([sn.lat,sn.lon],{radius:6,color:'#ffb347',weight:2,fillOpacity:.5})"
-".addTo(layer).bindPopup(`<b>${sn.type||'sonde'} ${sn.serial}</b><br>${(sn.alt_m/1000).toFixed(1)} km ${sn.vel_v>=0?'\u2191':'\u2193'}`));"
-"(d.ships||[]).forEach(sh=>L.circleMarker([sh.lat,sh.lon],{radius:5,color:'#4fd1c5',weight:2,fillOpacity:.5})"
-".addTo(layer).bindPopup(`<b>${sh.name||'ship'}</b><br>${sh.sog_kt.toFixed(1)} kt \u00B7 ${sh.cog}\u00B0`));}"
+".addTo(layer).bindPopup(`<b>${sn.type||'sonde'} ${sn.serial}</b><br>${(sn.alt_m/1000).toFixed(1)} km ${sn.vel_v>=0?'\u2191':'\u2193'}`));}"
 "let tempF=false;"
 "async function load(){try{"
 "const r=await fetch('/api/state');const d=await r.json();metric=!!d.metric;lastd=d;"
@@ -495,13 +498,10 @@ static const char INDEX_HTML[] =
 "((s.days&&s.days.length)?`<div class='card'>Last days<b style='display:flex;align-items:flex-end;gap:2px;height:28px'>${s.days.slice(-14).map(dd=>`<i title='${dd.d}: ${dd.u}' style='display:block;width:8px;background:#5dd39e;height:${Math.max(2,Math.round(28*dd.u/Math.max(...s.days.map(x=>x.u),1)))}px'></i>`).join('')}</b></div>`:'');"
 "const ob=document.getElementById('otabtn');ob.disabled=!d.ota_enabled;"
 "const bn=(d.stats&&d.stats.board)||'';const vv=(d.stats&&d.stats.version)||'X.Y.Z';"
-"const ota7b=/7B/i.test(bn),otaP4=/Tab5/i.test(bn);"
 "document.getElementById('otahelp').innerHTML="
 "`This device reports itself as <b>${bn||'unknown board'}</b>.<br>`+"
-"`Update here with <code>esp32flight-v${vv}-ota.bin</code>`+"
-"(otaP4?` <b>(Tab5 build)</b>`:ota7b?` <b>(7B build)</b>`:``)+"
-"`, taken from the <a href='https://github.com/theqkash/esp32flight/releases/latest'>latest release</a>. `+"
-"`The <code>-full.bin</code> files are only for the very first install over USB, they are not for this page.`;"
+"`Update here with the <code>esp32flight.bin</code> built for this board (running v${vv}). `+"
+"`Releases of the original project would remove the changes made for this device.`;"
 "document.getElementById('otastat').textContent=d.ota_enabled?'':'locked - enable OTA in device settings';"
 "drawMap(d);"
 "document.getElementById('rows').innerHTML=(d.flights||[]).map(f=>{"
@@ -562,7 +562,7 @@ static const char INDEX_HTML[] =
 "try{const r=await fetch('/api/config',{method:'POST',body:t});"
 "document.getElementById('bkstat').textContent=r.ok?'restored - device restarting':'restore failed';}"
 "catch(e){document.getElementById('bkstat').textContent='restore failed'}}"
-"const IN_ACTS=['next_view','prev_view','next_ac','prev_ac','zoom_in','zoom_out','wake','list_planes','list_ships','list_all','toggle_rain','follow_toggle','alt_min_up','alt_min_down','alt_max_up','alt_max_down','brightness_up','brightness_down','screensaver','screen_off','screen_on','screen_toggle','track_toggle'];"
+"const IN_ACTS=['next_view','prev_view','next_ac','prev_ac','zoom_in','zoom_out','wake','toggle_rain','follow_toggle','alt_min_up','alt_min_down','alt_max_up','alt_max_down','brightness_up','brightness_down','screensaver','screen_off','screen_on','screen_toggle','track_toggle'];"
 "let inRows=[];"
 "function inSel(v){return '<select class=\"in_a\">'+IN_ACTS.map(a=>`<option ${a===v?'selected':''}>${a}</option>`).join('')+'</select>';}"
 "function inRender(){const el=document.getElementById('inrows');if(!el)return;el.innerHTML=inRows.map((r,i)=>"
@@ -603,7 +603,8 @@ static const char INDEX_HTML[] =
 "tempF=c.temp_f===true;"
 "for(const k in c){const el=document.getElementById('c_'+k);if(!el)continue;"
 "if(el.tagName==='SELECT')el.value=(c[k]===true||c[k]===1||c[k]==='1')?1:( +c[k]||0);else el.value=c[k];}"
-"document.getElementById('c_theme').value=c.theme;document.getElementById('c_lang').value=c.lang;"
+"document.getElementById('c_theme').value=c.theme;"
+"document.getElementById('tg_status').textContent=c.tg_status||'';"
 "const cm=c.show_classes==null?31:c.show_classes;for(let i=0;i<5;i++)document.getElementById('c_cls'+i).checked=!!(cm>>i&1);"
 "const vm=c.view_mask?c.view_mask:31;for(let i=0;i<5;i++)document.getElementById('c_vw'+i).checked=!!(vm>>i&1);"
 "const mm=v=>`${String(Math.floor(v/60)).padStart(2,'0')}:${String(v%60).padStart(2,'0')}`;"
@@ -617,7 +618,7 @@ static const char INDEX_HTML[] =
 "if(c.local_adsb_use&&c.local_merge)document.getElementById('c_local_adsb_use').value='2';"
 "document.getElementById('cfgsave').disabled=false;}catch(e){}}"
 "async function saveCfg(){const c={};"
-"['ssid','pass','web_pass','ntfy_topic','mqtt_uri','fa_key','watch_regs','webhook_url','local_adsb','filter_airport','openaip_key','ais_key','apl_key','carto_key','tile_url'].forEach(k=>{const v=document.getElementById('c_'+k).value;if((k!=='pass'&&k!=='web_pass')||v)c[k]=v;});"
+"['ssid','pass','web_pass','ntfy_topic','mqtt_uri','fa_key','watch_regs','webhook_url','local_adsb','filter_airport','openaip_key','apl_key','carto_key','tile_url','tg_token','tg_senders','isoms_from'].forEach(k=>{const v=document.getElementById('c_'+k).value;if((k!=='pass'&&k!=='web_pass'&&k!=='tg_token')||v)c[k]=v;});"
 "c.cpa_alerts=document.getElementById('c_cpa_alerts').value==='1';"
 "c.cpa_all=document.getElementById('c_cpa_all').value==='1';"
 "c.filter_apt_exclude=document.getElementById('c_filter_apt_exclude').value==='1';"
@@ -658,7 +659,7 @@ static const char INDEX_HTML[] =
 "c.brightness=Math.min(100,Math.max(5,+document.getElementById('c_brightness').value||100));"
 "c.input_map=inSerialize();"
 "{const lv=document.getElementById('c_local_adsb_use').value;c.local_adsb_use=lv!=='0';c.local_merge=lv==='2';}"
-"['taf','iss','sonde','ships','airspace'].forEach(k=>c[k+'_enabled']=document.getElementById('c_'+k+'_enabled').value==='1');"
+"['taf','iss','sonde','airspace'].forEach(k=>c[k+'_enabled']=document.getElementById('c_'+k+'_enabled').value==='1');"
 "['metric_units','metar_decoded','follow_mode','temp_f'].forEach(k=>c[k]=document.getElementById('c_'+k).value==='1');"
 "c.favs=favs.map(f=>f&&f.name?f:{name:'',lat:0,lon:0});"
 "c.amb_style=+document.getElementById('c_amb_style').value;"
@@ -666,7 +667,7 @@ static const char INDEX_HTML[] =
 "const la=num(document.getElementById('c_lat').value),lo=num(document.getElementById('c_lon').value);"
 "if(isFinite(la)&&Math.abs(la)<=90)c.lat=la;if(isFinite(lo)&&Math.abs(lo)<=180)c.lon=lo;"
 "c.radius_nm=+document.getElementById('c_radius_nm').value;"
-"c.theme=+document.getElementById('c_theme').value;c.lang=+document.getElementById('c_lang').value;"
+"c.theme=+document.getElementById('c_theme').value;"
 "const st=document.getElementById('cfgstat');st.textContent='saving...';"
 "try{const r=await fetch('/api/config',{method:'POST',body:JSON.stringify(c)});st.textContent=await r.text();}"
 "catch(e){st.textContent='device restarting...'}}"
@@ -840,7 +841,6 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "amb_from_min", c->amb_from_min);
     cJSON_AddNumberToObject(root, "amb_to_min", c->amb_to_min);
     cJSON_AddNumberToObject(root, "theme", c->theme);
-    cJSON_AddNumberToObject(root, "lang", c->lang);
     cJSON_AddStringToObject(root, "ntfy_topic", c->ntfy_topic);
     cJSON_AddStringToObject(root, "mqtt_uri", c->mqtt_uri);
     cJSON_AddStringToObject(root, "fa_key", c->fa_key);
@@ -849,6 +849,13 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddStringToObject(root, "local_adsb", c->local_adsb);
     cJSON_AddBoolToObject(root, "local_adsb_use", c->local_adsb_use);
     cJSON_AddBoolToObject(root, "local_merge", c->local_merge);
+    /* the token itself only leaves the device in a backup */
+    cJSON_AddBoolToObject(root, "tg_token_set", c->tg_token[0] != '\0');
+    cJSON_AddStringToObject(root, "tg_senders", c->tg_senders);
+    cJSON_AddStringToObject(root, "isoms_from", c->isoms_from);
+    char tg[160];
+    telegram_status(tg, sizeof(tg));
+    cJSON_AddStringToObject(root, "tg_status", tg);
     cJSON_AddBoolToObject(root, "web_pass_set", c->web_pass[0] != '\0');
     cJSON_AddBoolToObject(root, "cpa_alerts", c->cpa_alerts);
     cJSON_AddBoolToObject(root, "cpa_all", c->cpa_all);
@@ -864,10 +871,8 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "taf_enabled", c->taf_enabled);
     cJSON_AddBoolToObject(root, "iss_enabled", c->iss_enabled);
     cJSON_AddBoolToObject(root, "sonde_enabled", c->sonde_enabled);
-    cJSON_AddBoolToObject(root, "ships_enabled", c->ships_enabled);
     cJSON_AddBoolToObject(root, "airspace_enabled", c->airspace_enabled);
     cJSON_AddStringToObject(root, "openaip_key", c->openaip_key);
-    cJSON_AddStringToObject(root, "ais_key", c->ais_key);
     cJSON_AddStringToObject(root, "carto_key", c->carto_key);
     cJSON_AddStringToObject(root, "tile_url", c->tile_url);
     cJSON_AddStringToObject(root, "input_map", c->input_map);
@@ -911,6 +916,9 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddStringToObject(root, "ssid", c->wifi_ssid);
     cJSON_AddStringToObject(root, "pass", c->wifi_pass);
     cJSON_AddStringToObject(root, "web_pass", c->web_pass);
+    cJSON_AddStringToObject(root, "tg_token", c->tg_token);
+    cJSON_AddStringToObject(root, "tg_senders", c->tg_senders);
+    cJSON_AddStringToObject(root, "isoms_from", c->isoms_from);
     cJSON_AddStringToObject(root, "ntfy_topic", c->ntfy_topic);
     cJSON_AddStringToObject(root, "mqtt_uri", c->mqtt_uri);
     cJSON_AddStringToObject(root, "fa_key", c->fa_key);
@@ -921,7 +929,6 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "local_merge", c->local_merge);
     cJSON_AddStringToObject(root, "filter_airport", c->filter_airport);
     cJSON_AddStringToObject(root, "openaip_key", c->openaip_key);
-    cJSON_AddStringToObject(root, "ais_key", c->ais_key);
     cJSON_AddStringToObject(root, "carto_key", c->carto_key);
     cJSON_AddStringToObject(root, "tile_url", c->tile_url);
     cJSON_AddStringToObject(root, "input_map", c->input_map);
@@ -930,7 +937,6 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "lon", c->lon);
     cJSON_AddNumberToObject(root, "radius_nm", c->radius_nm);
     cJSON_AddNumberToObject(root, "theme", c->theme);
-    cJSON_AddNumberToObject(root, "lang", c->lang);
     cJSON_AddBoolToObject(root, "rain_overlay", c->rain_overlay);
     cJSON_AddBoolToObject(root, "show_route", c->show_route);
     cJSON_AddBoolToObject(root, "show_trails", c->show_trails);
@@ -976,7 +982,6 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "taf_enabled", c->taf_enabled);
     cJSON_AddBoolToObject(root, "iss_enabled", c->iss_enabled);
     cJSON_AddBoolToObject(root, "sonde_enabled", c->sonde_enabled);
-    cJSON_AddBoolToObject(root, "ships_enabled", c->ships_enabled);
     cJSON_AddBoolToObject(root, "airspace_enabled", c->airspace_enabled);
     cJSON_AddBoolToObject(root, "metric_units", c->metric_units);
     cJSON_AddBoolToObject(root, "temp_f", c->temp_f);
@@ -994,7 +999,7 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_Delete(root);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Content-Disposition",
-                       "attachment; filename=\"esp32flight-backup.json\"");
+                       "attachment; filename=\"cadar-backup.json\"");
     esp_err_t err = httpd_resp_send(req, json ? json : "{}", HTTPD_RESP_USE_STRLEN);
     free(json);
     return err;
@@ -1003,7 +1008,7 @@ static esp_err_t backup_get(httpd_req_t *req)
 static esp_err_t config_post(httpd_req_t *req)
 {
     AUTH_GUARD(req);
-    static char body[4096];   /* config posts and full backup restores */
+    static char body[5120];   /* config posts and full backup restores */
     if (req->content_len >= sizeof(body)) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too large");
     }
@@ -1157,16 +1162,18 @@ static esp_err_t config_post(httpd_req_t *req)
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "sonde_enabled")))) {
         c->sonde_enabled = cJSON_IsTrue(j);
     }
-    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "ships_enabled")))) {
-        c->ships_enabled = cJSON_IsTrue(j);
-    }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "airspace_enabled")))) {
         c->airspace_enabled = cJSON_IsTrue(j);
     }
     set_str_field(root, "openaip_key", c->openaip_key, sizeof(c->openaip_key));
-    set_str_field(root, "ais_key", c->ais_key, sizeof(c->ais_key));
     set_str_field(root, "carto_key", c->carto_key, sizeof(c->carto_key));
     set_str_field(root, "tile_url", c->tile_url, sizeof(c->tile_url));
+    set_str_field(root, "tg_token", c->tg_token, sizeof(c->tg_token));
+    if (c->tg_token[0] == ' ') {
+        c->tg_token[0] = '\0';   /* the panel's way to remove it */
+    }
+    set_str_field(root, "tg_senders", c->tg_senders, sizeof(c->tg_senders));
+    set_str_field(root, "isoms_from", c->isoms_from, sizeof(c->isoms_from));
     set_str_field(root, "input_map", c->input_map, sizeof(c->input_map));
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "metric_units")))) {
         c->metric_units = cJSON_IsTrue(j);
@@ -1256,13 +1263,10 @@ static esp_err_t config_post(httpd_req_t *req)
     if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "theme")))) {
         c->theme = (int)j->valuedouble;
     }
-    if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "lang")))) {
-        c->lang = (int)j->valuedouble;
-    }
     cJSON_Delete(root);
 
-    ESP_LOGI(TAG, "config POST: lang=%d theme=%d fixed=%d radius=%d",
-             c->lang, c->theme, c->use_fixed_loc, c->radius_nm);
+    ESP_LOGI(TAG, "config POST: theme=%d fixed=%d radius=%d",
+             c->theme, c->use_fixed_loc, c->radius_nm);
     settings_save();
     httpd_resp_sendstr(req, "saved - restarting");
     ESP_LOGI(TAG, "config updated from web, restarting");
@@ -1503,12 +1507,8 @@ static esp_err_t view_get(httpd_req_t *req)
         httpd_query_key_value(q, "m", val, sizeof(val)) == ESP_OK) {
         int m = atoi(val);
         if (lvgl_port_lock(1000)) {
-            if (m == 30) {
-                ui_set_update_available(true, "v9.9.9");   /* test helper */
-            } else if (m >= 20 && m <= 24) {
+            if (m >= 20 && m <= 24) {
                 ui_settings_show_tab(m - 20);   /* screenshot helper */
-            } else if (m >= 10 && m <= 12) {
-                ui_set_list_mode(m - 10);   /* 10 planes, 11 ships, 12 all */
             } else {
                 ui_set_view(m);
             }
@@ -1698,8 +1698,8 @@ void web_server_start(void)
     s_mux = xSemaphoreCreateMutex();
 
     mdns_init();
-    mdns_hostname_set("esp32flight");
-    mdns_instance_name_set("esp32flight flight tracker");
+    mdns_hostname_set("cadar");
+    mdns_instance_name_set("Cadar flight radar");
     mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -1750,5 +1750,5 @@ void web_server_start(void)
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         httpd_register_uri_handler(server, &uris[i]);
     }
-    ESP_LOGI(TAG, "web panel at http://esp32flight.local/");
+    ESP_LOGI(TAG, "web panel at http://cadar.local/");
 }

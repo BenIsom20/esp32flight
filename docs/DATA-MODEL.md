@@ -3,7 +3,7 @@
 What the firmware knows about every object it shows, where each field comes
 from and when it may be missing. The practical consumer interface is the
 `GET /api/state` JSON (bottom of this page); the C structs live in
-`main/flight_model.h`, `main/ships.h`, `main/extras.h`, `main/airspace.h`.
+`main/flight_model.h`, `main/extras.h`, `main/airspace.h`.
 
 ## 1. Aircraft (raw ADS-B, refreshed every ~8 s)
 
@@ -63,11 +63,6 @@ registration country flag (prefix table).
 
 ## 3. Optional extra objects
 
-**Ship** (aisstream.io websocket, own key): `mmsi`, `name`, `lat/lon`,
-`sog_kt`, `cog_deg`, `dist_km`, plus from ShipStaticData when broadcast:
-`dest` (voyage destination) and `stype` (AIS type code -> CARGO/TANKER/TUG/
-FISHING/...). TTL 10 min.
-
 **Radiosonde** (SondeHub, keyless): `serial`, `type` (RS41-SG, M20...),
 `lat/lon`, `alt_m`, `vel_v` (+up/-down), `dist_km`. 250 km range, refresh 4 min.
 
@@ -92,7 +87,7 @@ Fetched once per location.
 ## 5. The JSON (`GET /api/state`)
 
 Top level: `city`, `lat`, `lon`, `radius_km`, `metric`, `weather{}`, `net{}`
-(ssid, rssi, ip, mdns, heap), `iss{}`, `sondes[]`, `ships[]`, `stats{}`
+(ssid, rssi, ip, mdns, heap), `iss{}`, `sondes[]`, `stats{}`
 (unique_aircraft, max_alt_ft, max_gs_kt, max_dist_km, max_dist_callsign,
 hours[24], top_airlines[], days[], metar, taf, uptime_min, version),
 `ota_enabled`, and `flights[]`:

@@ -27,7 +27,6 @@
 #include "units.h"
 #include "extras.h"
 #include "sky.h"
-#include "ships.h"
 #include "airspace.h"
 #include "dailystats.h"
 #include "tilemap.h"
@@ -35,6 +34,7 @@
 #include "trails.h"
 #include "tz.h"
 #include "weather.h"
+#include "ui_isoms.h"
 #include "ui_map.h"
 #include "ui_settings.h"
 
@@ -123,20 +123,8 @@ static lv_obj_t *s_status_label;
 static lv_obj_t *s_weather_label;
 static lv_obj_t *s_list_panel;
 static lv_obj_t *s_list_rows[MAX_SHOWN];
-static lv_obj_t *s_list_mode_btnm;
-static uint8_t s_list_mode;      /* 0 planes, 1 ships, 2 both (session only) */
 static int s_list_plane_rows;    /* rows currently showing aircraft */
-static int s_row_plane_idx[MAX_SHOWN];   /* row -> s_shown index */
-static ship_t *s_row_ships;                  /* PSRAM, ships behind list rows */
-static int s_row_ship_count;
-static ship_t *s_marker_ships;               /* PSRAM, ships behind map markers */
-static lv_obj_t *s_ship_pop, *s_ship_pop_name, *s_ship_pop_sub, *s_ship_pop_info;
-static lv_obj_t *s_ship_content, *s_ship_name, *s_ship_sub, *s_ship_vals[6];
-static uint32_t s_sel_ship_mmsi;             /* 0 = no ship selected */
-
-/* the list toggle also decides what the radar/map draws */
-static bool view_shows_planes(void);
-static bool view_shows_ships(void);
+static int s_row_plane_idx[MAX_SHOWN];   /* row -> s_shown index, below -1: Isoms flight */
 
 /* Right-panel view modes */
 #define VIEW_DETAIL 0
@@ -603,7 +591,6 @@ static app_stats_t s_stats_snap;
 static lv_obj_t *s_mb_logo, *s_mb_callsign, *s_mb_type, *s_mb_route, *s_mb_stats, *s_mb_bar;
 static lv_obj_t *s_mode_btn_label;
 static lv_obj_t *s_clock_label;
-static lv_obj_t *s_gear_label;
 
 /* Radar view */
 static lv_obj_t *s_radar_panel;
@@ -881,7 +868,6 @@ static void clock_timer_cb(lv_timer_t *t)
 }
 
 static void render_list_rows(void);
-static const char *ship_type_word(uint8_t t);
 static bool radar_view_filter(double lat, double lon, float dist_km);
 
 static int row_of_shown(int shown_idx)
@@ -895,107 +881,17 @@ static int row_of_shown(int shown_idx)
 }
 static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, lv_color_t color);
 
-static void ship_pop_close_cb(lv_event_t *e)
-{
-    lv_obj_add_flag(s_ship_pop, LV_OBJ_FLAG_HIDDEN);
-}
-
-static void ship_popup_show(const ship_t *sh)
-{
-    if (s_ship_pop == NULL) {
-        s_ship_pop = lv_obj_create(lv_layer_top());
-        lv_obj_set_size(s_ship_pop, UISX(430), UISY(210));
-        lv_obj_center(s_ship_pop);
-        lv_obj_set_style_bg_color(s_ship_pop, COL_ROW, 0);
-        lv_obj_set_style_border_color(s_ship_pop, lv_color_hex(0x4fd1c5), 0);
-        lv_obj_set_style_border_width(s_ship_pop, 2, 0);
-        lv_obj_set_style_radius(s_ship_pop, UISY(14), 0);
-        lv_obj_set_style_pad_all(s_ship_pop, UISY(18), 0);
-        lv_obj_set_style_shadow_width(s_ship_pop, 24, 0);
-        lv_obj_set_style_shadow_opa(s_ship_pop, LV_OPA_40, 0);
-        lv_obj_clear_flag(s_ship_pop, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_flag(s_ship_pop, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(s_ship_pop, ship_pop_close_cb, LV_EVENT_CLICKED, NULL);
-
-        s_ship_pop_name = make_label(s_ship_pop, UIFONT(&lv_font_montserrat_28, &lv_font_montserrat_16), COL_TEXT);
-        lv_obj_align(s_ship_pop_name, LV_ALIGN_TOP_LEFT, 0, -UISY(4));
-        s_ship_pop_sub = make_label(s_ship_pop, UIFONT(&font_pl_16, &font_pl_10), lv_color_hex(0x4fd1c5));
-        lv_obj_align(s_ship_pop_sub, LV_ALIGN_TOP_LEFT, 0, UISY(34));
-        s_ship_pop_info = make_label(s_ship_pop, UIFONT(&font_pl_16, &font_pl_10), COL_DIM);
-        lv_obj_align(s_ship_pop_info, LV_ALIGN_TOP_LEFT, 0, UISY(72));
-    }
-    char nm[28];
-    if (sh->name[0]) {
-        strlcpy(nm, sh->name, sizeof(nm));
-    } else {
-        snprintf(nm, sizeof(nm), "MMSI %lu", (unsigned long)sh->mmsi);
-    }
-    lv_label_set_text(s_ship_pop_name, nm);
-    char sub[64];
-    if (sh->dest[0]) {
-        snprintf(sub, sizeof(sub), "%s  " LV_SYMBOL_RIGHT "  %s",
-                 ship_type_word(sh->stype), sh->dest);
-    } else {
-        strlcpy(sub, ship_type_word(sh->stype), sizeof(sub));
-    }
-    lv_label_set_text(s_ship_pop_sub, sub);
-    char info[160];
-    snprintf(info, sizeof(info),
-             "%.1f kt   %d\xC2\xB0 %s   %.1f km\n"
-             "MMSI %lu\n%.4f, %.4f",
-             (double)sh->sog_kt, (int)sh->cog_deg, lang_compass((int)sh->cog_deg),
-             (double)sh->dist_km, (unsigned long)sh->mmsi, sh->lat, sh->lon);
-    lv_label_set_text(s_ship_pop_info, info);
-    lv_obj_clear_flag(s_ship_pop, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_move_foreground(s_ship_pop);
-}
-
-static void ship_marker_cb(lv_event_t *e)
-{
-    int i = (int)(intptr_t)lv_event_get_user_data(e);
-    if (s_marker_ships != NULL && i >= 0 && i < 40) {
-        ship_popup_show(&s_marker_ships[i]);
-    }
-}
-
-static void list_mode_cb(lv_event_t *e)
-{
-    uint16_t id = lv_btnmatrix_get_selected_btn(lv_event_get_target(e));
-    if (id > 2) {
-        return;
-    }
-    s_list_mode = (uint8_t)id;
-    if (s_list_mode == 0) {
-        s_sel_ship_mmsi = 0;
-    }
-    render_list_rows();
-    render_right();
-}
-
 static void row_click_cb(lv_event_t *e)
 {
     intptr_t idx = (intptr_t)lv_event_get_user_data(e);
-    if (idx >= s_list_plane_rows) {
-        int si = (int)(idx - s_list_plane_rows);
-        if (si < s_row_ship_count) {
-            s_sel_ship_mmsi = s_row_ships[si].mmsi;
-            s_radar_bub_off = true;
-            s_radar_ext_hex[0] = '\0';
-            s_radar_apt_icao[0] = '\0';
-            render_list_selection();
-            if (s_view_mode != VIEW_DETAIL) {
-                lv_timer_reset(s_cycle_timer);
-            }
-            render_right();
-        }
-        return;
-    }
-    bool was_ship = s_sel_ship_mmsi != 0;
-    s_sel_ship_mmsi = 0;
     if (idx >= 0 && idx < s_list_plane_rows) {
         int next = s_row_plane_idx[idx];
+        if (next < -1) {
+            ui_isoms_row_open(-2 - next);
+            return;
+        }
         if (s_view_mode == VIEW_RADAR) {
-            if (!was_ship && s_radar_ext_hex[0] == '\0' && s_radar_apt_icao[0] == '\0' &&
+            if (s_radar_ext_hex[0] == '\0' && s_radar_apt_icao[0] == '\0' &&
                 next == s_selected) {
                 s_radar_bub_off = !s_radar_bub_off;
             } else {
@@ -1129,19 +1025,6 @@ static void mode_click_cb(lv_event_t *e)
     apply_view(view_step(s_view_mode, 1));
 }
 
-void ui_set_list_mode(int mode)
-{
-    if (mode >= 0 && mode <= 2) {
-        s_list_mode = (uint8_t)mode;
-        if (s_list_mode_btnm != NULL) {
-            lv_btnmatrix_set_btn_ctrl(s_list_mode_btnm, (uint16_t)mode,
-                                      LV_BTNMATRIX_CTRL_CHECKED);
-        }
-        render_list_rows();
-        render_right();
-    }
-}
-
 static void emb_release(void)
 {
     /* The route-map canvas is allocated once at boot and has to stay:
@@ -1268,7 +1151,7 @@ static void build_header(lv_obj_t *scr)
     s_weather_label = make_label(hdr, UIFONT(&font_pl_20, &font_pl_12), COL_ACCENT);
     lv_obj_set_width(s_weather_label, UISX(340));
     lv_label_set_long_mode(s_weather_label, LV_LABEL_LONG_DOT);
-    lv_label_set_text(s_weather_label, LV_SYMBOL_GPS " esp32flight");
+    lv_label_set_text(s_weather_label, LV_SYMBOL_GPS " Cadar");
     lv_obj_align(s_weather_label, LV_ALIGN_LEFT_MID, UISX(14), 0);
 
     s_clock_label = make_label(hdr, UIFONT(&font_pl_20, &font_pl_12), COL_TEXT);
@@ -1282,20 +1165,24 @@ static void build_header(lv_obj_t *scr)
     lv_obj_add_event_cb(s_clock_label, clock_click_cb, LV_EVENT_CLICKED, NULL);
 
     s_status_label = make_label(hdr, UIFONT(&font_pl_14, &font_pl_8), COL_DIM);
-    lv_obj_set_width(s_status_label, UISX(230));
+    bool isoms = ui_isoms_in_use();   /* its button takes room from the status text */
+    lv_obj_set_width(s_status_label, UISX(isoms ? 180 : 230));
     lv_label_set_long_mode(s_status_label, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(s_status_label, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(s_status_label, LV_ALIGN_RIGHT_MID, -UISX(122), 0);
+    lv_obj_align(s_status_label, LV_ALIGN_RIGHT_MID, -UISX(isoms ? 172 : 122), 0);
     lv_label_set_text(s_status_label, "...");
+    if (isoms) {
+        ui_isoms_button(hdr, -UISX(114));
+    }
 
     lv_obj_t *gear = lv_btn_create(hdr);
     lv_obj_set_size(gear, UISX(46), UISY(36));
     lv_obj_align(gear, LV_ALIGN_RIGHT_MID, -UISX(10), 0);
     lv_obj_set_style_bg_color(gear, COL_ROW, 0);
     lv_obj_add_event_cb(gear, settings_click_cb, LV_EVENT_CLICKED, NULL);
-    s_gear_label = make_label(gear, UIFONT(&lv_font_montserrat_16, &lv_font_montserrat_10), COL_TEXT);
-    lv_label_set_text(s_gear_label, LV_SYMBOL_SETTINGS);
-    lv_obj_center(s_gear_label);
+    lv_obj_t *gear_label = make_label(gear, UIFONT(&lv_font_montserrat_16, &lv_font_montserrat_10), COL_TEXT);
+    lv_label_set_text(gear_label, LV_SYMBOL_SETTINGS);
+    lv_obj_center(gear_label);
 
     lv_obj_t *mode = lv_btn_create(hdr);
     lv_obj_set_size(mode, UISX(46), UISY(36));
@@ -1318,32 +1205,6 @@ static void build_list(lv_obj_t *scr)
     lv_obj_set_flex_flow(s_list_panel, LV_FLEX_FLOW_COLUMN);
     lv_obj_add_flag(s_list_panel, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(s_list_panel, LV_DIR_VER);
-
-    static const char *lm_map[4];
-    lm_map[0] = L()->lm_planes;
-    lm_map[1] = L()->lm_ships;
-    lm_map[2] = L()->lm_all;
-    lm_map[3] = "";
-    s_list_mode_btnm = lv_btnmatrix_create(s_list_panel);
-    lv_btnmatrix_set_map(s_list_mode_btnm, lm_map);
-    lv_btnmatrix_set_one_checked(s_list_mode_btnm, true);
-    lv_btnmatrix_set_btn_ctrl_all(s_list_mode_btnm, LV_BTNMATRIX_CTRL_CHECKABLE);
-    lv_btnmatrix_set_btn_ctrl(s_list_mode_btnm, 0, LV_BTNMATRIX_CTRL_CHECKED);
-    lv_obj_set_size(s_list_mode_btnm, LIST_W - UISX(16) - UISX(8), UISY(40));
-    lv_obj_set_style_bg_opa(s_list_mode_btnm, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(s_list_mode_btnm, 0, 0);
-    lv_obj_set_style_pad_all(s_list_mode_btnm, 0, 0);
-    lv_obj_set_style_pad_gap(s_list_mode_btnm, UISY(4), 0);
-    lv_obj_set_style_bg_color(s_list_mode_btnm, COL_ROW, LV_PART_ITEMS);
-    lv_obj_set_style_text_color(s_list_mode_btnm, COL_DIM, LV_PART_ITEMS);
-    lv_obj_set_style_bg_color(s_list_mode_btnm, COL_ACCENT,
-                              LV_PART_ITEMS | LV_STATE_CHECKED);
-    lv_obj_set_style_text_color(s_list_mode_btnm, COL_BG,
-                                LV_PART_ITEMS | LV_STATE_CHECKED);
-    lv_obj_set_style_radius(s_list_mode_btnm, UISY(8), LV_PART_ITEMS);
-    lv_obj_set_style_text_font(s_list_mode_btnm, UIFONT(&font_pl_14, &font_pl_8), LV_PART_ITEMS);
-    lv_obj_add_event_cb(s_list_mode_btnm, list_mode_cb, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_add_flag(s_list_mode_btnm, LV_OBJ_FLAG_HIDDEN);
 
     for (int i = 0; i < MAX_SHOWN; i++) {
         lv_obj_t *row = lv_obj_create(s_list_panel);
@@ -2062,7 +1923,7 @@ static void radar_dot_cb(lv_event_t *e)
     for (int j = 0; j < s_shown_count; j++) {
         if ((s_all[i].hex[0] && strcmp(s_shown[j].ac.hex, s_all[i].hex) == 0) ||
             (s_all[i].callsign[0] && strcmp(s_shown[j].ac.callsign, s_all[i].callsign) == 0)) {
-            if (j == s_selected && s_sel_ship_mmsi == 0 &&
+            if (j == s_selected &&
                 s_radar_ext_hex[0] == '\0' && s_radar_apt_icao[0] == '\0') {
                 /* second tap on the selected plane toggles the info card away */
                 s_radar_bub_off = !s_radar_bub_off;
@@ -2072,7 +1933,6 @@ static void radar_dot_cb(lv_event_t *e)
             s_radar_ext_hex[0] = '\0';
             s_radar_apt_icao[0] = '\0';
             s_radar_bub_off = false;
-            s_sel_ship_mmsi = 0;
             s_selected = j;
             strlcpy(s_selected_hex, s_shown[j].ac.hex, sizeof(s_selected_hex));
             render_list_selection();
@@ -2999,47 +2859,11 @@ static void build_radar_panel(lv_obj_t *scr)
     lv_label_set_text(s_radar_range, "");
 }
 
-/* ---------- optional extra objects: ISS, radiosondes, AIS ships ---------- */
-
-#define MAX_SHIP_MARKERS 40
+/* ---------- optional extra objects: ISS, radiosondes ---------- */
 
 static lv_obj_t *s_x_iss_dot, *s_x_iss_lbl, *s_x_iss_status;
 static lv_obj_t *s_x_sat_status;
 static lv_obj_t *s_x_sonde_dot[MAX_SONDES], *s_x_sonde_lbl[MAX_SONDES];
-static lv_obj_t *s_x_ship_dot[MAX_SHIP_MARKERS], *s_x_ship_lbl[MAX_SHIP_MARKERS];
-
-/* overlapping ship labels collapse into count badges with a tap-list */
-#define MAX_SHIP_GROUPS 8
-#define GRP_MEMBERS     48
-#define CLUSTER_PX      UISX(46)
-static lv_obj_t *s_x_grp[MAX_SHIP_GROUPS];
-static ship_t (*s_grp_ships)[GRP_MEMBERS];   /* PSRAM, MAX_SHIP_GROUPS rows */
-static int s_grp_count[MAX_SHIP_GROUPS];
-static lv_obj_t *s_grp_pop;
-static ship_t *s_pop_ships;                  /* PSRAM */
-static int s_pop_count;
-
-static bool view_shows_planes(void)
-{
-    return !(settings_get()->ships_enabled && s_list_mode == 1);
-}
-
-static bool view_shows_ships(void)
-{
-    return settings_get()->ships_enabled && s_list_mode != 0;
-}
-
-/* 64-slot ship array is too big for a task stack; both users of this
-   buffer run in the LVGL task, so one shared PSRAM block is enough */
-static ship_t *ui_ship_buf(void)
-{
-    static ship_t *buf;
-    if (buf == NULL) {
-        buf = heap_caps_malloc(MAX_SHIPS * sizeof(ship_t),
-                               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    }
-    return buf;
-}
 
 static lv_obj_t *extra_dot(lv_color_t color, int size, int radius)
 {
@@ -3219,92 +3043,16 @@ static void render_airspaces(bool map_mode)
                    RADAR_W, RADAR_H);
 }
 
-static void grp_pop_close_cb(lv_event_t *e)
+/* the gold Isoms planes over the radar */
+static bool isoms_radar_place(double lat, double lon, int *x, int *y)
 {
-    lv_obj_add_flag(s_grp_pop, LV_OBJ_FLAG_HIDDEN);
-}
-
-static void grp_row_cb(lv_event_t *e)
-{
-    int k = (int)(intptr_t)lv_event_get_user_data(e);
-    lv_obj_add_flag(s_grp_pop, LV_OBJ_FLAG_HIDDEN);
-    if (k >= 0 && k < s_pop_count) {
-        ship_popup_show(&s_pop_ships[k]);
-    }
-}
-
-static void ship_group_cb(lv_event_t *e)
-{
-    int g = (int)(intptr_t)lv_event_get_user_data(e);
-    if (g < 0 || g >= MAX_SHIP_GROUPS || s_grp_count[g] == 0) {
-        return;
-    }
-    if (s_pop_ships == NULL) {
-        return;
-    }
-    s_pop_count = s_grp_count[g] < GRP_MEMBERS ? s_grp_count[g] : GRP_MEMBERS;
-    memcpy(s_pop_ships, s_grp_ships[g], s_pop_count * sizeof(ship_t));
-    for (int i = 1; i < s_pop_count; i++) {
-        ship_t tmp = s_pop_ships[i];
-        int j = i - 1;
-        while (j >= 0 && s_pop_ships[j].dist_km > tmp.dist_km) {
-            s_pop_ships[j + 1] = s_pop_ships[j];
-            j--;
-        }
-        s_pop_ships[j + 1] = tmp;
-    }
-
-    if (s_grp_pop == NULL) {
-        s_grp_pop = lv_obj_create(lv_layer_top());
-        lv_obj_set_size(s_grp_pop, UISX(470), UISY(330));
-        lv_obj_center(s_grp_pop);
-        lv_obj_set_style_bg_color(s_grp_pop, COL_ROW, 0);
-        lv_obj_set_style_border_color(s_grp_pop, lv_color_hex(0x4fd1c5), 0);
-        lv_obj_set_style_border_width(s_grp_pop, 2, 0);
-        lv_obj_set_style_radius(s_grp_pop, UISY(14), 0);
-        lv_obj_set_style_pad_all(s_grp_pop, UISY(12), 0);
-        lv_obj_set_style_pad_row(s_grp_pop, UISY(4), 0);
-        lv_obj_set_flex_flow(s_grp_pop, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_scroll_dir(s_grp_pop, LV_DIR_VER);
-        lv_obj_add_event_cb(s_grp_pop, grp_pop_close_cb, LV_EVENT_CLICKED, NULL);
-    }
-    lv_obj_clean(s_grp_pop);
-    lv_obj_t *title = make_label(s_grp_pop, UIFONT(&font_pl_16, &font_pl_10), lv_color_hex(0x4fd1c5));
-    lv_label_set_text_fmt(title, "%s \xC2\xB7 %d", L()->lm_ships, s_pop_count);
-    for (int k = 0; k < s_pop_count; k++) {
-        lv_obj_t *row = lv_obj_create(s_grp_pop);
-        lv_obj_set_size(row, LV_PCT(100), UISY(44));
-        lv_obj_set_style_bg_color(row, COL_PANEL, 0);
-        lv_obj_set_style_border_width(row, 0, 0);
-        lv_obj_set_style_radius(row, UISY(8), 0);
-        lv_obj_set_style_pad_all(row, UISY(8), 0);
-        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(row, grp_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)k);
-        lv_obj_t *nm = make_label(row, UIFONT(&font_pl_16, &font_pl_10), COL_TEXT);
-        char nb[26];
-        if (s_pop_ships[k].name[0]) {
-            strlcpy(nb, s_pop_ships[k].name, sizeof(nb));
-        } else {
-            snprintf(nb, sizeof(nb), "%lu", (unsigned long)s_pop_ships[k].mmsi);
-        }
-        lv_label_set_text(nm, nb);
-        lv_obj_align(nm, LV_ALIGN_LEFT_MID, 0, 0);
-        lv_obj_t *inf = make_label(row, UIFONT(&font_pl_14, &font_pl_8), COL_DIM);
-        char ib[52], us[20];
-        snprintf(ib, sizeof(ib), "%s  %s  %.1f km",
-                 ship_type_word(s_pop_ships[k].stype),
-                 units_speed(s_pop_ships[k].sog_kt, us, sizeof(us)),
-                 (double)s_pop_ships[k].dist_km);
-        lv_label_set_text(inf, ib);
-        lv_obj_align(inf, LV_ALIGN_RIGHT_MID, 0, 0);
-    }
-    lv_obj_clear_flag(s_grp_pop, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_move_foreground(s_grp_pop);
+    return radar_place(lat, lon, (float)geo_haversine_km(s_home_lat, s_home_lon, lat, lon),
+                       s_radar_view_ok, settings_get()->radius_nm, x, y);
 }
 
 static void render_radar_extras(bool map_mode, int radius_nm)
 {
+    ui_isoms_draw(s_radar_panel, isoms_radar_place);
     if (s_x_iss_dot == NULL) {
         s_x_iss_dot = extra_dot(lv_color_hex(0x9be8ff), 12, LV_RADIUS_CIRCLE);
         s_x_iss_lbl = extra_lbl(lv_color_hex(0x9be8ff));
@@ -3314,32 +3062,6 @@ static void render_radar_extras(bool map_mode, int radius_nm)
         for (int i = 0; i < MAX_SONDES; i++) {
             s_x_sonde_dot[i] = extra_dot(lv_color_hex(0xffb347), 10, LV_RADIUS_CIRCLE);
             s_x_sonde_lbl[i] = extra_lbl(lv_color_hex(0xffb347));
-        }
-        for (int g = 0; g < MAX_SHIP_GROUPS; g++) {
-            lv_obj_t *b = lv_obj_create(s_radar_panel);
-            lv_obj_set_size(b, LV_SIZE_CONTENT, UISY(30));
-            lv_obj_set_style_bg_color(b, lv_color_hex(0x123a36), 0);
-            lv_obj_set_style_border_color(b, lv_color_hex(0x4fd1c5), 0);
-            lv_obj_set_style_border_width(b, 1, 0);
-            lv_obj_set_style_radius(b, UISY(15), 0);
-            lv_obj_set_style_pad_hor(b, UISX(10), 0);
-            lv_obj_set_style_pad_ver(b, UISY(4), 0);
-            lv_obj_clear_flag(b, LV_OBJ_FLAG_SCROLLABLE);
-            lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_add_event_cb(b, ship_group_cb, LV_EVENT_CLICKED,
-                                (void *)(intptr_t)g);
-            lv_obj_t *bl = make_label(b, UIFONT(&font_pl_14, &font_pl_8), lv_color_hex(0x4fd1c5));
-            lv_obj_center(bl);
-            lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
-            s_x_grp[g] = b;
-        }
-        for (int i = 0; i < MAX_SHIP_MARKERS; i++) {
-            s_x_ship_dot[i] = extra_dot(lv_color_hex(0x4fd1c5), 9, 2);
-            lv_obj_add_flag(s_x_ship_dot[i], LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_set_ext_click_area(s_x_ship_dot[i], 10);
-            lv_obj_add_event_cb(s_x_ship_dot[i], ship_marker_cb, LV_EVENT_CLICKED,
-                                (void *)(intptr_t)i);
-            s_x_ship_lbl[i] = extra_lbl(lv_color_hex(0x4fd1c5));
         }
     }
 
@@ -3431,143 +3153,6 @@ static void render_radar_extras(bool map_mode, int radius_nm)
             lv_obj_add_flag(s_x_sonde_dot[i], LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(s_x_sonde_lbl[i], LV_OBJ_FLAG_HIDDEN);
         }
-    }
-
-    ship_t *shp = ui_ship_buf();
-    int nsh = (shp != NULL && view_shows_ships()) ? ships_get(shp, MAX_SHIPS) : 0;
-
-    /* place everything first, then collapse overlaps into count badges */
-    static int px[MAX_SHIPS], py[MAX_SHIPS];
-    static bool used[MAX_SHIPS];
-    int placed_idx[MAX_SHIPS];
-    int placed = 0;
-    for (int i = 0; i < nsh; i++) {
-        if (radar_place(shp[i].lat, shp[i].lon, shp[i].dist_km,
-                        map_mode, radius_nm, &x, &y)) {
-            px[placed] = x;
-            py[placed] = y;
-            placed_idx[placed] = i;
-            used[placed] = false;
-            placed++;
-        }
-    }
-    if (s_grp_ships == NULL) {
-        s_grp_ships = heap_caps_malloc(MAX_SHIP_GROUPS * sizeof(*s_grp_ships),
-                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    }
-    /* pass 1: proximity groups; pass 2: merge groups whose badges
-       would overlap; then emit singles + badges */
-    static int gid[MAX_SHIPS];
-    static long gx[MAX_SHIPS], gy[MAX_SHIPS];
-    static int gcnt[MAX_SHIPS];
-    int ng = 0;
-    for (int i = 0; i < placed; i++) {
-        gid[i] = -1;
-    }
-    for (int i = 0; i < placed; i++) {
-        if (gid[i] >= 0) {
-            continue;
-        }
-        gid[i] = ng;
-        gx[ng] = px[i];
-        gy[ng] = py[i];
-        gcnt[ng] = 1;
-        for (int j = i + 1; j < placed; j++) {
-            if (gid[j] < 0 &&
-                abs(px[j] - (int)(gx[ng] / gcnt[ng])) < CLUSTER_PX &&
-                abs(py[j] - (int)(gy[ng] / gcnt[ng])) < CLUSTER_PX) {
-                gid[j] = ng;
-                gx[ng] += px[j];
-                gy[ng] += py[j];
-                gcnt[ng]++;
-            }
-        }
-        ng++;
-    }
-    /* merge until no two multi-ship badges overlap (badge ~120x40 px) */
-    bool merged = true;
-    while (merged) {
-        merged = false;
-        for (int a = 0; a < ng && !merged; a++) {
-            if (gcnt[a] < 2) {
-                continue;
-            }
-            for (int b = a + 1; b < ng; b++) {
-                if (gcnt[b] < 1 || (gcnt[b] == 1 && gcnt[a] == 1)) {
-                    continue;
-                }
-                if (gcnt[b] >= 2 || gcnt[a] >= 2) {
-                    int ax = (int)(gx[a] / gcnt[a]), ay = (int)(gy[a] / gcnt[a]);
-                    int bx = (int)(gx[b] / gcnt[b]), by = (int)(gy[b] / gcnt[b]);
-                    if (abs(ax - bx) < 124 && abs(ay - by) < 42) {
-                        for (int i = 0; i < placed; i++) {
-                            if (gid[i] == b) {
-                                gid[i] = a;
-                            }
-                        }
-                        gx[a] += gx[b];
-                        gy[a] += gy[b];
-                        gcnt[a] += gcnt[b];
-                        gcnt[b] = 0;
-                        merged = true;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    int drawn = 0, groups = 0;
-    for (int g = 0; g < ng; g++) {
-        if (gcnt[g] == 0) {
-            continue;
-        }
-        if (gcnt[g] == 1) {
-            for (int i = 0; i < placed && drawn < MAX_SHIP_MARKERS; i++) {
-                if (gid[i] != g) {
-                    continue;
-                }
-                const ship_t *sh1 = &shp[placed_idx[i]];
-                if (s_marker_ships == NULL) {
-                    break;
-                }
-                lv_obj_set_pos(s_x_ship_dot[drawn], px[i] - UISX(4), py[i] - UISY(4));
-                s_marker_ships[drawn] = *sh1;
-                lv_label_set_text(s_x_ship_lbl[drawn],
-                                  sh1->name[0] ? sh1->name : "ship");
-                lv_obj_set_pos(s_x_ship_lbl[drawn], px[i] + UISX(8), py[i] - UISY(8));
-                lv_obj_clear_flag(s_x_ship_dot[drawn], LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(s_x_ship_lbl[drawn], LV_OBJ_FLAG_HIDDEN);
-                drawn++;
-                break;
-            }
-            continue;
-        }
-        if (groups >= MAX_SHIP_GROUPS || s_grp_ships == NULL) {
-            continue;
-        }
-        int m = 0;
-        for (int i = 0; i < placed; i++) {
-            if (gid[i] == g && m < GRP_MEMBERS) {
-                s_grp_ships[groups][m++] = shp[placed_idx[i]];
-            }
-        }
-        s_grp_count[groups] = m;
-        lv_obj_t *bl = lv_obj_get_child(s_x_grp[groups], 0);
-        lv_label_set_text_fmt(bl, "%s \xC2\xB7 %d", L()->lm_ships, gcnt[g]);
-        lv_obj_update_layout(s_x_grp[groups]);
-        lv_obj_set_pos(s_x_grp[groups],
-                       (int)(gx[g] / gcnt[g]) - lv_obj_get_width(s_x_grp[groups]) / 2,
-                       (int)(gy[g] / gcnt[g]) - UISY(15));
-        lv_obj_clear_flag(s_x_grp[groups], LV_OBJ_FLAG_HIDDEN);
-        groups++;
-    }
-    for (int i = drawn; i < MAX_SHIP_MARKERS; i++) {
-        lv_obj_add_flag(s_x_ship_dot[i], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_x_ship_lbl[i], LV_OBJ_FLAG_HIDDEN);
-    }
-    for (int g = groups; g < MAX_SHIP_GROUPS; g++) {
-        lv_obj_add_flag(s_x_grp[g], LV_OBJ_FLAG_HIDDEN);
-        s_grp_count[g] = 0;
     }
 }
 
@@ -3664,12 +3249,11 @@ static void render_radar_panel(void)
             s_radar_ext_hex[0] = '\0';
         }
     }
-    bool planes_on = view_shows_planes();
     bool trails_on = settings_get()->show_trails && s_radar_trail_pts != NULL && s_radar_trail_alt != NULL;
     bool smooth_on = settings_get()->smooth_motion;
     for (int i = 0; i < MAX_AIRCRAFT; i++) {
         s_radar_trail_n[i] = 0;
-        if (!planes_on || i >= s_all_count || s_all[i].dist_nm < 0) {
+        if (i >= s_all_count || s_all[i].dist_nm < 0) {
             lv_obj_add_flag(s_radar_dots[i], LV_OBJ_FLAG_HIDDEN);
             if (s_radar_trails[i] != NULL) {
                 lv_obj_add_flag(s_radar_trails[i], LV_OBJ_FLAG_HIDDEN);
@@ -3806,7 +3390,7 @@ static void render_radar_panel(void)
         if (s_radar_apt_card.box != NULL) {
             lv_obj_add_flag(s_radar_apt_card.box, LV_OBJ_FLAG_HIDDEN);
         }
-        if (planes_on && ext_ac != NULL && !s_radar_bub_off && s_radar_card.box != NULL) {
+        if (ext_ac != NULL && !s_radar_bub_off && s_radar_card.box != NULL) {
             const route_info_t *ert = routes_get_cached(ext_ac->callsign);
             if (ert != NULL && !ert->valid) {
                 ert = NULL;
@@ -3835,7 +3419,7 @@ static void render_radar_panel(void)
                                ext_ac->alt_ft, ext_ac->ground,
                                ext_ac->gs_kts, ext_ac->dist_nm);
             lv_obj_clear_flag(s_radar_card.box, LV_OBJ_FLAG_HIDDEN);
-        } else if (planes_on && selac != NULL && !s_radar_bub_off && s_radar_card.box != NULL) {
+        } else if (selac != NULL && !s_radar_bub_off && s_radar_card.box != NULL) {
             const route_info_t *srt = s_shown[s_selected].route.callsign[0] &&
                                       s_shown[s_selected].route.valid
                                           ? &s_shown[s_selected].route : NULL;
@@ -4884,7 +4468,6 @@ static void wake_display_eval(bool from_poll)
             if (s_view_mode != VIEW_RADAR) {
                 apply_view(VIEW_RADAR);
             }
-            s_sel_ship_mmsi = 0;
             s_radar_ext_hex[0] = '\0';
             s_radar_apt_icao[0] = '\0';
             s_selected = 0;
@@ -5014,7 +4597,6 @@ static void idle_timer_cb(lv_timer_t *t)
         s_bl_forced = false;
     }
 }
-
 
 /* ---- Retro radar: phosphor CRT sweep over the same targets ---- */
 
@@ -5546,13 +5128,12 @@ static void render_stats_panel(void)
 {
     /* Hourly counters move once per new aircraft at most: skip the whole
      * chart + label rewrite (a full-panel invalidation) when the stats
-     * snapshot, METAR and language are unchanged since the last pass. */
+     * snapshot and METAR are unchanged since the last pass. */
     static app_stats_t s_sv_last;
     static uint32_t s_sv_last_sig;
     static bool s_sv_valid;   /* zeroed stats equal the zeroed snapshot */
     uint32_t sig = (uint32_t)settings_get()->metar_decoded |
                    ((uint32_t)settings_get()->metric_units << 1) |
-                   ((uint32_t)settings_get()->lang << 2) |
                    ((uint32_t)(metar_get()[0]) << 8) |
                    ((uint32_t)strlen(metar_get()) << 16);
     {
@@ -5800,37 +5381,6 @@ static void build_detail(lv_obj_t *scr)
     s_reg_flag = lv_img_create(regbox);
     lv_obj_align(s_reg_flag, LV_ALIGN_TOP_RIGHT, 0, -2);
     lv_obj_add_flag(s_reg_flag, LV_OBJ_FLAG_HIDDEN);
-
-    /* ship detail: same panel, own content shown when a ship is selected */
-    s_ship_content = lv_obj_create(panel);
-    lv_obj_set_size(s_ship_content, SCR_W - LIST_W, SCR_H - HEADER_H);
-    lv_obj_set_pos(s_ship_content, 0, 0);
-    lv_obj_set_style_bg_opa(s_ship_content, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(s_ship_content, 0, 0);
-    lv_obj_set_style_pad_all(s_ship_content, UISY(16), 0);
-    lv_obj_clear_flag(s_ship_content, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(s_ship_content, LV_OBJ_FLAG_HIDDEN);
-
-    s_ship_name = make_label(s_ship_content, s_f_code, COL_TEXT);
-    lv_obj_set_pos(s_ship_name, 0, 0);
-    lv_obj_set_width(s_ship_name, DTL_W);
-    lv_label_set_long_mode(s_ship_name, LV_LABEL_LONG_DOT);
-    s_ship_sub = make_label(s_ship_content, s_f_name, lv_color_hex(0x4fd1c5));
-    lv_obj_set_pos(s_ship_sub, 0, s_big ? UISY(62) : UISY(48));
-
-    lv_obj_t *sgrid = lv_obj_create(s_ship_content);
-    lv_obj_set_size(sgrid, DTL_W + UISX(10), s_big ? UISY(172) : UISY(130));
-    lv_obj_set_pos(sgrid, 0, s_big ? UISY(130) : UISY(104));
-    lv_obj_set_style_bg_opa(sgrid, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(sgrid, 0, 0);
-    lv_obj_set_style_pad_all(sgrid, 0, 0);
-    lv_obj_clear_flag(sgrid, LV_OBJ_FLAG_SCROLLABLE);
-    make_stat(sgrid, 0, 0, L()->st_speed, &s_ship_vals[0]);
-    make_stat(sgrid, 1, 0, L()->st_track, &s_ship_vals[1]);
-    make_stat(sgrid, 2, 0, L()->st_dist, &s_ship_vals[2]);
-    make_stat(sgrid, 0, 1, L()->ship_dest, &s_ship_vals[3]);
-    make_stat(sgrid, 1, 1, "MMSI", &s_ship_vals[4]);
-    make_stat(sgrid, 2, 1, L()->ship_pos, &s_ship_vals[5]);
 }
 
 static void motion_tick_cb(lv_timer_t *timer)
@@ -5899,9 +5449,6 @@ static void motion_tick_cb(lv_timer_t *timer)
 
     /* 2) Radar view (map mode or polar rings) */
     if (s_view_mode == VIEW_RADAR) {
-        if (!view_shows_planes()) {
-            return;
-        }
         bool map_mode = s_radar_view_ok && s_home_ok;
         int radius_nm = settings_get()->radius_nm;
         if (radius_nm < 1) radius_nm = 1;
@@ -5979,13 +5526,7 @@ void ui_init(void)
 {
     s_shown = heap_caps_calloc(MAX_SHOWN, sizeof(*s_shown), MALLOC_CAP_SPIRAM);
     assert(s_shown != NULL);
-    /* ship bookkeeping is bulky; keep it out of internal RAM */
-    s_row_ships = heap_caps_calloc(MAX_SHOWN, sizeof(ship_t),
-                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    s_marker_ships = heap_caps_calloc(40, sizeof(ship_t),
-                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    s_pop_ships = heap_caps_calloc(GRP_MEMBERS, sizeof(ship_t),
-                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    ui_isoms_init();
 
     lv_obj_t *scr = lv_scr_act();
     lv_obj_set_style_bg_color(scr, COL_BG, 0);
@@ -6024,47 +5565,6 @@ void ui_init(void)
     if (settings_get()->wake_display) {
         apply_view(VIEW_RADAR);
     }
-}
-
-static bool s_update_avail;
-static char s_update_tag[16];
-static lv_timer_t *s_gear_blink;
-
-static void gear_blink_cb(lv_timer_t *t)
-{
-    static bool on;
-    on = !on;
-    if (s_gear_label != NULL) {
-        lv_obj_set_style_text_color(s_gear_label,
-                                    on ? lv_color_hex(0xffd166) : COL_TEXT, 0);
-    }
-}
-
-void ui_set_update_available(bool available, const char *tag)
-{
-    s_update_avail = available;
-    if (tag != NULL) {
-        strlcpy(s_update_tag, tag, sizeof(s_update_tag));
-    }
-    if (available && s_gear_blink == NULL) {
-        s_gear_blink = lv_timer_create(gear_blink_cb, 600, NULL);
-    } else if (!available && s_gear_blink != NULL) {
-        lv_timer_del(s_gear_blink);
-        s_gear_blink = NULL;
-        if (s_gear_label != NULL) {
-            lv_obj_set_style_text_color(s_gear_label, COL_TEXT, 0);
-        }
-    }
-}
-
-bool ui_update_available(void)
-{
-    return s_update_avail;
-}
-
-const char *ui_update_tag(void)
-{
-    return s_update_tag;
 }
 
 static lv_obj_t *s_flyover_banner;
@@ -6159,14 +5659,7 @@ static void render_list_selection(void)
         memset(s_row_sel_shadow, 3, sizeof(s_row_sel_shadow));
     }
     for (int i = 0; i < MAX_SHOWN; i++) {
-        bool sel;
-        if (i < s_list_plane_rows) {
-            sel = s_row_plane_idx[i] == s_selected && s_sel_ship_mmsi == 0;
-        } else {
-            int si = i - s_list_plane_rows;
-            sel = si < s_row_ship_count && s_sel_ship_mmsi != 0 &&
-                  s_row_ships[si].mmsi == s_sel_ship_mmsi;
-        }
+        bool sel = i < s_list_plane_rows && s_row_plane_idx[i] == s_selected;
         if (s_row_sel_shadow[i] == (uint8_t)sel) {
             continue;
         }
@@ -6182,67 +5675,8 @@ static void render_list_selection(void)
     }
 }
 
-/* fresh data for the selected ship; clears the selection when it is gone */
-static bool sel_ship_get(ship_t *out)
-{
-    if (s_sel_ship_mmsi == 0) {
-        return false;
-    }
-    for (int i = 0; i < s_row_ship_count; i++) {
-        if (s_row_ships[i].mmsi == s_sel_ship_mmsi) {
-            *out = s_row_ships[i];
-            return true;
-        }
-    }
-    s_sel_ship_mmsi = 0;
-    return false;
-}
-
 static void render_detail(void)
 {
-    ship_t sh;
-    static ship_t s_ship_snap;
-    static bool s_ship_snap_ok;
-    if (sel_ship_get(&sh)) {
-        lv_obj_add_flag(s_detail_content, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_detail_empty, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(s_ship_content, LV_OBJ_FLAG_HIDDEN);
-        if (s_ship_snap_ok && memcmp(&sh, &s_ship_snap, sizeof(sh)) == 0) {
-            return;   /* AIS updates arrive every few seconds at most */
-        }
-        s_ship_snap = sh;
-        s_ship_snap_ok = true;
-        char nm[28];
-        if (sh.name[0]) {
-            strlcpy(nm, sh.name, sizeof(nm));
-        } else {
-            snprintf(nm, sizeof(nm), "MMSI %lu", (unsigned long)sh.mmsi);
-        }
-        lv_label_set_text(s_ship_name, nm);
-        lv_label_set_text(s_ship_sub, ship_type_word(sh.stype));
-        char v[40];
-        if (settings_get()->metric_units) {
-            snprintf(v, sizeof(v), "%.0f km/h", (double)(sh.sog_kt * 1.852f));
-        } else {
-            snprintf(v, sizeof(v), "%.1f kt", (double)sh.sog_kt);
-        }
-        lv_label_set_text(s_ship_vals[0], v);
-        snprintf(v, sizeof(v), "%d\xC2\xB0 %s", (int)sh.cog_deg,
-                 lang_compass((int)sh.cog_deg));
-        lv_label_set_text(s_ship_vals[1], v);
-        snprintf(v, sizeof(v), "%.1f km", (double)sh.dist_km);
-        lv_label_set_text(s_ship_vals[2], v);
-        lv_label_set_text(s_ship_vals[3], sh.dest[0] ? sh.dest : "-");
-        snprintf(v, sizeof(v), "%lu", (unsigned long)sh.mmsi);
-        lv_label_set_text(s_ship_vals[4], v);
-        snprintf(v, sizeof(v), "%.3f %.3f", sh.lat, sh.lon);
-        lv_label_set_text(s_ship_vals[5], v);
-        return;
-    }
-    if (s_ship_content != NULL) {
-        lv_obj_add_flag(s_ship_content, LV_OBJ_FLAG_HIDDEN);
-    }
-    s_ship_snap_ok = false;   /* re-render the ship card on the next select */
     if (s_selected < 0 || s_selected >= s_shown_count) {
         lv_obj_add_flag(s_detail_content, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(s_detail_empty, LV_OBJ_FLAG_HIDDEN);
@@ -6261,7 +5695,7 @@ static void render_detail(void)
     static bool s_det_had_logo;
     const settings_t *dcfg = settings_get();
     uint8_t cfgsig = (uint8_t)((dcfg->theme << 4) |
-                               (dcfg->metric_units << 2) | (dcfg->lang & 3));
+                               dcfg->metric_units);
     int minute = (int)(time(NULL) / 60);
     if (minute == s_det_minute && cfgsig == s_det_cfg && s_det_had_logo &&
         memcmp(&s_shown[s_selected], &s_det_snap, sizeof(s_det_snap)) == 0) {
@@ -6606,19 +6040,6 @@ void ui_update(const aircraft_list_t *list)
     wake_display_eval(true);
 }
 
-static const char *ship_type_word(uint8_t t)
-{
-    if (t == 30) return "FISHING";
-    if (t == 31 || t == 32 || t == 52) return "TUG";
-    if (t == 35) return "MILITARY";
-    if (t == 36) return "SAIL";
-    if (t == 37) return "PLEASURE";
-    if (t >= 60 && t <= 69) return "PASSENGER";
-    if (t >= 70 && t <= 79) return "CARGO";
-    if (t >= 80 && t <= 89) return "TANKER";
-    return "SHIP";
-}
-
 /* on the radar map view the list mirrors the visible frame */
 static bool radar_view_filter(double lat, double lon, float dist_km)
 {
@@ -6632,78 +6053,27 @@ static bool radar_view_filter(double lat, double lon, float dist_km)
 
 static void render_list_rows(void)
 {
-    bool ships_on = settings_get()->ships_enabled;
-    if (s_list_mode_btnm != NULL) {
-        if (ships_on) {
-            lv_obj_clear_flag(s_list_mode_btnm, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(s_list_mode_btnm, LV_OBJ_FLAG_HIDDEN);
-        }
+    /* family messages fly in the first rows, apart from the real planes */
+    int n_isoms = ui_isoms_row_count();
+    for (int i = 0; i < n_isoms; i++) {
+        s_row_plane_idx[i] = -2 - i;
     }
-    uint8_t mode = ships_on ? s_list_mode : 0;
-
-    ship_t *ships = ui_ship_buf();
-    int n_ships = 0;
-    if (mode != 0 && ships != NULL) {
-        n_ships = ships_get(ships, MAX_SHIPS);
-        /* nearest first */
-        for (int i = 1; i < n_ships; i++) {
-            ship_t tmp = ships[i];
-            int j = i - 1;
-            while (j >= 0 && ships[j].dist_km > tmp.dist_km) {
-                ships[j + 1] = ships[j];
-                j--;
-            }
-            ships[j + 1] = tmp;
-        }
-    }
-    int n_planes = 0;
-    if (mode != 1) {
-        for (int i = 0; i < s_shown_count && n_planes < MAX_SHOWN; i++) {
-            if (radar_view_filter(s_shown[i].ac.lat, s_shown[i].ac.lon,
-                                  (float)(s_shown[i].ac.dist_nm * 1.852))) {
-                s_row_plane_idx[n_planes++] = i;
-            }
+    int n_planes = n_isoms;
+    for (int i = 0; i < s_shown_count && n_planes < MAX_SHOWN; i++) {
+        if (radar_view_filter(s_shown[i].ac.lat, s_shown[i].ac.lon,
+                              (float)(s_shown[i].ac.dist_nm * 1.852))) {
+            s_row_plane_idx[n_planes++] = i;
         }
     }
     s_list_plane_rows = n_planes;
-    s_row_ship_count = 0;
-    for (int i = 0; s_row_ships != NULL && i < n_ships && s_row_ship_count < MAX_SHOWN; i++) {
-        if (radar_view_filter(ships[i].lat, ships[i].lon, ships[i].dist_km)) {
-            s_row_ships[s_row_ship_count++] = ships[i];
-        }
-    }
 
     for (int i = 0; i < MAX_SHOWN; i++) {
-        if (i >= n_planes && i - n_planes < n_ships) {
-            const ship_t *sh = &ships[i - n_planes];
-            lv_obj_t *row = s_list_rows[i];
-            lv_obj_clear_flag(row, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_t *cs_label = lv_obj_get_child(row, 0);
-            char nm[24];
-            if (sh->name[0]) {
-                strlcpy(nm, sh->name, sizeof(nm));
-            } else {
-                snprintf(nm, sizeof(nm), "%lu", (unsigned long)sh->mmsi);
-            }
-            label_set_if_changed(cs_label, nm);
-            text_color_if_changed(cs_label, lv_color_hex(0x4fd1c5));
-            lv_obj_t *typechip = lv_obj_get_child(row, 1);
-            label_set_if_changed(typechip, sh->dest[0] ? sh->dest : ship_type_word(sh->stype));
-            text_color_if_changed(typechip, lv_color_hex(0x4fd1c5));
-            char info[64];
-            char us[20];
-            snprintf(info, sizeof(info), "%s  %s  %.1f km",
-                     ship_type_word(sh->stype),
-                     units_speed(sh->sog_kt, us, sizeof(us)), (double)sh->dist_km);
-            label_set_if_changed(lv_obj_get_child(row, 2), info);
-            lv_obj_add_flag(lv_obj_get_child(row, 3), LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(lv_obj_get_child(row, 4), LV_OBJ_FLAG_HIDDEN);
-            continue;
-        }
-        if (i < n_planes) {
+        if (i < n_isoms) {
+            ui_isoms_row_fill(i, s_list_rows[i]);
+        } else if (i < n_planes) {
             const aircraft_t *ac = &s_shown[s_row_plane_idx[i]].ac;
             lv_obj_t *row = s_list_rows[i];
+            ui_isoms_row_reset(row);
             lv_obj_clear_flag(row, LV_OBJ_FLAG_HIDDEN);
 
             lv_obj_t *cs_label = lv_obj_get_child(row, 0);
@@ -6763,6 +6133,16 @@ static void render_list_rows(void)
     }
 }
 
+void ui_list_refresh(void)
+{
+    if (s_amb == NULL) {       /* covered by the screensaver; amb_close re-renders */
+        render_list_rows();
+        render_list_selection();
+        if (s_view_mode == VIEW_RADAR) {
+            render_right();
+        }
+    }
+}
 
 /* ---------- toast + physical input actions (#13) ---------- */
 
@@ -6863,7 +6243,6 @@ bool ui_input_action(const char *a)
         int d = a[0] == 'n' ? 1 : s_shown_count - 1;
         s_selected = s_selected < 0 ? 0 : (s_selected + d) % s_shown_count;
         strlcpy(s_selected_hex, s_shown[s_selected].ac.hex, sizeof(s_selected_hex));
-        s_sel_ship_mmsi = 0;
         render_list_selection();
         render_right();
         int row = row_of_shown(s_selected);
@@ -6923,8 +6302,5 @@ bool ui_input_action(const char *a)
         }
         return true;
     }
-    if (strcmp(a, "list_planes") == 0) { ui_set_list_mode(0); return true; }
-    if (strcmp(a, "list_ships") == 0)  { ui_set_list_mode(1); return true; }
-    if (strcmp(a, "list_all") == 0)    { ui_set_list_mode(2); return true; }
     return false;
 }

@@ -124,7 +124,6 @@ const char *metar_decode_raw(const char *raw, char *out, size_t n)
         return out;
     }
     const settings_t *cfg = settings_get();
-    int pl = cfg->lang;   /* language index for lang_metar_wx */
     size_t o = 0;
     char tok[24];
     const char *c = raw;
@@ -212,7 +211,7 @@ const char *metar_decode_raw(const char *raw, char *out, size_t n)
             int sl = 0;
             bool ok = *w != '\0';
             while (*w != '\0' && ok) {
-                const char *word = lang_metar_wx(w, pl);
+                const char *word = lang_metar_wx(w);
                 if (word == NULL) {
                     ok = false;
                     break;

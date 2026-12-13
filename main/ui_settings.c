@@ -24,6 +24,7 @@
 #endif
 #include "wifi_mgr.h"
 
+#include "telegram.h"
 #include "theme.h"
 
 #define COL_BG     (app_theme()->bg)
@@ -47,12 +48,13 @@ static lv_obj_t *s_ta_fltapt, *s_ta_altmin, *s_ta_altmax;
 static lv_obj_t *s_dd_cpa_scope, *s_dd_aptmode;
 static lv_obj_t *s_ta_night_from, *s_ta_night_to, *s_ta_amb_idle;
 static lv_obj_t *s_ta_amb_from, *s_ta_amb_to, *s_sw_amb_sched, *s_sw_pin_near, *s_sw_lmerge;
-static lv_obj_t *s_dd_networks, *s_dd_cities, *s_dd_theme, *s_dd_lang;
+static lv_obj_t *s_ta_tgtoken, *s_ta_tgsend, *s_ta_isoms;
+static lv_obj_t *s_dd_networks, *s_dd_cities, *s_dd_theme;
 static lv_obj_t *s_sw_auto, *s_sw_ground, *s_sw_cpa, *s_sw_night;
 static lv_obj_t *s_sw_cls[FCLS_COUNT];
 static lv_obj_t *s_sw_rain;
-static lv_obj_t *s_sw_airsp, *s_sw_iss, *s_sw_sonde, *s_sw_ships, *s_sw_taf;
-static lv_obj_t *s_ta_oaip, *s_ta_ais;
+static lv_obj_t *s_sw_airsp, *s_sw_iss, *s_sw_sonde, *s_sw_taf;
+static lv_obj_t *s_ta_oaip;
 static lv_obj_t *s_ta_carto, *s_ta_tileurl;
 static lv_obj_t *s_sw_route;
 static lv_obj_t *s_sw_trails;
@@ -409,8 +411,6 @@ static void save_cb(lv_event_t *e)
     cfg->airspace_enabled = lv_obj_has_state(s_sw_airsp, LV_STATE_CHECKED);
     cfg->iss_enabled = lv_obj_has_state(s_sw_iss, LV_STATE_CHECKED);
     cfg->sonde_enabled = lv_obj_has_state(s_sw_sonde, LV_STATE_CHECKED);
-    cfg->ships_enabled = lv_obj_has_state(s_sw_ships, LV_STATE_CHECKED);
-    strlcpy(cfg->ais_key, lv_textarea_get_text(s_ta_ais), sizeof(cfg->ais_key));
     cfg->taf_enabled = lv_obj_has_state(s_sw_taf, LV_STATE_CHECKED);
     strlcpy(cfg->openaip_key, lv_textarea_get_text(s_ta_oaip), sizeof(cfg->openaip_key));
     strlcpy(cfg->carto_key, lv_textarea_get_text(s_ta_carto), sizeof(cfg->carto_key));
@@ -440,6 +440,9 @@ static void save_cb(lv_event_t *e)
             cfg->fa_limit = (uint16_t)lim;
         }
     }
+    strlcpy(cfg->tg_token, lv_textarea_get_text(s_ta_tgtoken), sizeof(cfg->tg_token));
+    strlcpy(cfg->tg_senders, lv_textarea_get_text(s_ta_tgsend), sizeof(cfg->tg_senders));
+    strlcpy(cfg->isoms_from, lv_textarea_get_text(s_ta_isoms), sizeof(cfg->isoms_from));
     strlcpy(cfg->webhook_url, lv_textarea_get_text(s_ta_webhook), sizeof(cfg->webhook_url));
     strlcpy(cfg->local_adsb, lv_textarea_get_text(s_ta_ladsb), sizeof(cfg->local_adsb));
     cfg->local_adsb_use = lv_obj_has_state(s_sw_ladsb, LV_STATE_CHECKED);
@@ -453,9 +456,8 @@ static void save_cb(lv_event_t *e)
     cfg->filter_apt_exclude = lv_dropdown_get_selected(s_dd_aptmode) == 1;
     cfg->cpa_all = lv_dropdown_get_selected(s_dd_cpa_scope) == 1;
     cfg->theme = lv_dropdown_get_selected(s_dd_theme);
-    cfg->lang = lv_dropdown_get_selected(s_dd_lang);
-    ESP_LOGI("settings", "device save: lang=%d theme=%d fixed=%d",
-             cfg->lang, cfg->theme, cfg->use_fixed_loc);
+    ESP_LOGI("settings", "device save: theme=%d fixed=%d",
+             cfg->theme, cfg->use_fixed_loc);
     settings_save();
 
 #ifdef APKFLIGHT
@@ -682,15 +684,6 @@ void ui_settings_open(void)
     lv_label_set_text_fmt(title, LV_SYMBOL_SETTINGS " %s", L()->settings_title);
     lv_obj_set_pos(title, UISX(14), UISY(12));
 
-    if (ui_update_available()) {
-        lv_obj_t *up = lv_label_create(s_overlay);
-        lv_obj_set_style_text_font(up, UIFONT(&font_pl_14, &font_pl_8), 0);
-        lv_obj_set_style_text_color(up, lv_color_hex(0xffd166), 0);
-        char upt[96];
-        snprintf(upt, sizeof(upt), L()->update_banner, ui_update_tag());
-        lv_label_set_text_fmt(up, LV_SYMBOL_DOWNLOAD " %s", upt);
-        lv_obj_align(up, LV_ALIGN_TOP_MID, -UISX(20), UISY(16));
-    }
 
     snprintf(buf, sizeof(buf), LV_SYMBOL_SAVE "  %s", L()->save);
     /* right-anchored: physical screen edge minus scaled design offset (the
@@ -800,9 +793,8 @@ void ui_settings_open(void)
     s_sw_airsp = add_switch(p, L()->airspace_lbl, 380, 612, cfg->airspace_enabled);
     s_sw_iss = add_switch(p, L()->iss_lbl, 0, 664, cfg->iss_enabled);
     s_sw_sonde = add_switch(p, L()->sonde_lbl, 380, 664, cfg->sonde_enabled);
-    s_sw_ships = add_switch(p, L()->ships_lbl, 0, 716, cfg->ships_enabled);
-    s_sw_taf = add_switch(p, L()->taf_lbl, 380, 716, cfg->taf_enabled);
-    s_sw_route = add_switch(p, L()->route_lbl, 0, 768, cfg->show_route);
+    s_sw_taf = add_switch(p, L()->taf_lbl, 0, 716, cfg->taf_enabled);
+    s_sw_route = add_switch(p, L()->route_lbl, 380, 716, cfg->show_route);
     s_sw_view = add_switch(p, L()->view_lbl, 0, 838, cfg->view_enabled);
     add_label(p, L()->view_from_lbl, 380, 820);
     snprintf(buf, sizeof(buf), "%d", cfg->view_az_from);
@@ -813,7 +805,7 @@ void ui_settings_open(void)
     add_label(p, L()->view_elev_lbl, 640, 820);
     snprintf(buf, sizeof(buf), "%d", cfg->view_min_elev);
     s_ta_view_elev = add_textarea(p, 640, 844, 100, buf, false);
-    s_sw_trails = add_switch(p, L()->trails_lbl, 380, 768, cfg->show_trails);
+    s_sw_trails = add_switch(p, L()->trails_lbl, 0, 768, cfg->show_trails);
     s_sw_wide = add_switch(p, L()->wide_traffic_lbl, 0, 912, cfg->wide_traffic);
     s_sw_mapapts = add_switch(p, L()->map_airports_lbl, 380, 912, cfg->map_airports);
     s_sw_sat = add_switch(p, L()->sat_lbl, 0, 964, cfg->sat_enabled);
@@ -854,9 +846,9 @@ void ui_settings_open(void)
     add_label(p, L()->lbl_oaip, 0, 356);
     s_ta_oaip = add_textarea(p, 0, 380, 360, cfg->openaip_key, false);
     add_hint(p, L()->hint_oaip, 0, 426, 360);
-    add_label(p, L()->lbl_ais, 380, 356);
-    s_ta_ais = add_textarea(p, 380, 380, 360, cfg->ais_key, false);
-    add_hint(p, L()->hint_ais, 380, 426, 360);
+    add_label(p, L()->lbl_apl, 380, 356);
+    s_ta_apl = add_textarea(p, 380, 380, 360, cfg->apl_key, false);
+    add_hint(p, L()->hint_apl, 380, 426, 360);
 
     add_section(p, L()->sec_maptiles, 478);
     add_label(p, L()->lbl_carto, 0, 510);
@@ -870,9 +862,21 @@ void ui_settings_open(void)
     add_label(p, L()->lbl_mqtt, 0, 664);
     s_ta_mqtt = add_textarea(p, 0, 688, 360, cfg->mqtt_uri, false);
     add_hint(p, L()->hint_mqtt, 0, 734, 360);
-    add_label(p, L()->lbl_apl, 380, 664);
-    s_ta_apl = add_textarea(p, 380, 688, 360, cfg->apl_key, false);
-    add_hint(p, L()->hint_apl, 380, 734, 360);
+
+    add_section(p, L()->sec_family, 786);
+    add_label(p, L()->lbl_tgtoken, 0, 818);
+    s_ta_tgtoken = add_textarea(p, 0, 842, 360, cfg->tg_token, true);
+    add_hint(p, L()->hint_tgtoken, 0, 888, 360);
+    add_label(p, L()->lbl_tgsenders, 380, 818);
+    s_ta_tgsend = add_textarea(p, 380, 842, 360, cfg->tg_senders, false);
+    add_hint(p, L()->hint_tgsenders, 380, 888, 360);
+    add_label(p, L()->lbl_isoms_from, 0, 940);
+    s_ta_isoms = add_textarea(p, 0, 964, 360, cfg->isoms_from, false);
+    add_hint(p, L()->hint_isoms_from, 0, 1010, 360);
+    char tg[160];
+    telegram_status(tg, sizeof(tg));
+    add_label(p, "Status", 380, 940);
+    add_hint(p, tg, 380, 968, 360);
 
     /* --- System --- */
     p = tab_page(tv, L()->tab_system);
@@ -883,17 +887,13 @@ void ui_settings_open(void)
     s_dd_theme = add_dropdown(p, 0, 56, 300, NULL);
     lv_dropdown_set_options(s_dd_theme, theme_names_option_string());
     lv_dropdown_set_selected(s_dd_theme, cfg->theme < THEME_COUNT ? cfg->theme : 0);
-    add_label(p, L()->language_lbl, 380, 32);
-    s_dd_lang = add_dropdown(p, 380, 56, 300, NULL);
-    lv_dropdown_set_options(s_dd_lang, "English\nPolski\nMagyar");
-    lv_dropdown_set_selected(s_dd_lang, cfg->lang >= 0 && cfg->lang <= 2 ? cfg->lang : 0);
-    add_label(p, L()->units_lbl, 0, 112);
-    s_dd_units = add_dropdown(p, 0, 136, 300, NULL);
+    add_label(p, L()->units_lbl, 380, 32);
+    s_dd_units = add_dropdown(p, 380, 56, 300, NULL);
     lv_dropdown_set_options(s_dd_units, L()->units_opts);
     lv_dropdown_set_selected(s_dd_units,
                              cfg->metric_units ? 2 : (cfg->temp_f ? 1 : 0));
-    add_label(p, L()->metar_lbl, 380, 112);
-    s_dd_metar = add_dropdown(p, 380, 136, 300, NULL);
+    add_label(p, L()->metar_lbl, 0, 112);
+    s_dd_metar = add_dropdown(p, 0, 136, 300, NULL);
     lv_dropdown_set_options(s_dd_metar, L()->metar_opts);
     lv_dropdown_set_selected(s_dd_metar, cfg->metar_decoded ? 1 : 0);
 
@@ -989,10 +989,10 @@ void ui_settings_open(void)
 #ifdef APKFLIGHT
         /* the app has no web panel, so no .local URL to advertise */
         snprintf(netbuf, sizeof(netbuf),
-                 "panel: http://" IPSTR ":8080    esp32flight v%s",
+                 "panel: http://" IPSTR ":8080    Cadar v%s",
                  IP2STR(&ip_info.ip), esp_app_get_description()->version);
 #else
-        snprintf(netbuf, sizeof(netbuf), "IP: " IPSTR "    http://esp32flight.local    v%s",
+        snprintf(netbuf, sizeof(netbuf), "IP: " IPSTR "    http://cadar.local    v%s",
                  IP2STR(&ip_info.ip), esp_app_get_description()->version);
 #endif
     } else {

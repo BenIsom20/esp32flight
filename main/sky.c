@@ -354,9 +354,9 @@ static void scan_passes(double now, double lat, double lon)
             local_hhmm((int64_t)best_start, hhmm, sizeof(hhmm));
             int mins = (int)((best_start - now) / 60);
             if (mins > 0) {
-                snprintf(title, sizeof(title), "esp32flight: %s pass in %d min", best_name, mins);
+                snprintf(title, sizeof(title), "Cadar: %s pass in %d min", best_name, mins);
             } else {
-                snprintf(title, sizeof(title), "esp32flight: %s pass now", best_name);
+                snprintf(title, sizeof(title), "Cadar: %s pass now", best_name);
             }
             snprintf(msg, sizeof(msg), "%s visible from %s: appears in the %s, highest %d\xC2\xB0 in the %s.",
                      best_name, hhmm, compass_en(best_az_rise), (int)best_max,
@@ -419,7 +419,7 @@ static void fetch_kp(double now, double lat, double lon)
         snprintf(msg, sizeof(msg), "Aurora possible: Kp %.1f, your latitude needs about %.0f. Look %s, away from city lights.",
                  kp, (double)need, lat >= 0 ? "north" : "south");
         ESP_LOGI(TAG, "aurora push: %s", msg);
-        notify_send("esp32flight: aurora alert", msg);
+        notify_send("Cadar: aurora alert", msg);
         ui_notice(msg);
     }
 }

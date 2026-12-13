@@ -14,7 +14,6 @@ typedef struct {
     bool   hide_ground;
     bool   hide_private;    /* hide non-airline traffic (callsign not AAA123-style) */
     int    theme;           /* index into theme.c palettes */
-    int    lang;            /* 0 = English, 1 = Polski */
     bool   ota_enabled;     /* volatile: always false after boot, armed from
                                the on-device settings screen only */
     /* integrations, edited via the web panel (/api/config) */
@@ -50,10 +49,8 @@ typedef struct {
     bool    taf_enabled;      /* fetch TAF along with METAR */
     bool    iss_enabled;      /* ISS as an extra radar object */
     bool    sonde_enabled;    /* SondeHub radiosondes as radar objects */
-    bool    ships_enabled;    /* AIS ships via aisstream.io (needs ais_key) */
     bool    airspace_enabled; /* openAIP airspace outlines (needs openaip_key) */
     char    openaip_key[64];  /* openAIP client id */
-    char    ais_key[48];      /* aisstream.io API key */
     char    carto_key[48];    /* CARTO basemaps key; empty = OSM tiles + on-device dark style */
     char    tile_url[112];    /* custom tile URL template with {z}/{x}/{y}; overrides both */
     bool    metric_units;     /* m + km/h instead of ft + kt */
@@ -94,6 +91,9 @@ typedef struct {
     char    apl_key[64];      /* airplanes.live API key (feeders), empty = source skipped */
     bool    airspace_web;     /* airspace outlines also on the web panel map */
     bool    airspace_amb;     /* airspace outlines also on the sky screensaver */
+    char    tg_token[64];     /* Telegram bot token, empty = family messages off */
+    char    tg_senders[256];  /* approved senders: "123456=Mom, 654321=Dad" */
+    char    isoms_from[24];   /* "lat, lon" of Isoms International, empty = made up */
 } settings_t;
 
 /* Load from NVS (menuconfig values as first-boot defaults). Call once at

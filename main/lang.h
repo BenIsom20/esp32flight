@@ -1,6 +1,6 @@
 #pragma once
 
-/* UI language (settings_get()->lang: 0 = English, 1 = Polski) */
+/* Every text of the UI */
 
 typedef struct {
     /* statuses */
@@ -24,7 +24,7 @@ typedef struct {
     const char *wifi_ssid, *password;
     const char *auto_location, *hide_ground, *airline_only;
     const char *city_search, *latitude, *longitude;
-    const char *search_radius, *theme_lbl, *language_lbl, *save;
+    const char *search_radius, *theme_lbl, *save;
     const char *ota_unlock;
     const char *ota_hint;
     /* spotter */
@@ -59,21 +59,20 @@ typedef struct {
     const char *sec_traffic, *sec_watch, *sec_alerts;
     const char *sec_look, *sec_screen, *sec_webpanel, *sec_updates;
     const char *cpa_scope_opts;  /* dropdown: interesting-only / all */
-    const char *iss_lbl, *sonde_lbl, *ships_lbl, *airspace_lbl, *taf_lbl;
-    const char *lbl_oaip, *hint_oaip, *lbl_ais, *hint_ais;
+    const char *iss_lbl, *sonde_lbl, *airspace_lbl, *taf_lbl;
+    const char *lbl_oaip, *hint_oaip;
     const char *sec_maptiles, *lbl_carto, *hint_carto, *lbl_tileurl, *hint_tileurl;
     const char *route_lbl;
     const char *bright_lbl, *clk12_lbl, *brightctl_lbl;
     const char *sec_notify, *sec_datasrc, *sec_smart;
-    const char *lm_planes, *lm_ships, *lm_all;   /* list content toggle */
-    const char *ship_dest, *ship_pos;            /* ship detail tiles */
+    const char *sec_family, *lbl_tgtoken, *lbl_tgsenders, *lbl_isoms_from;
+    const char *hint_tgtoken, *hint_tgsenders, *hint_isoms_from;
     const char *units_lbl, *units_opts;          /* aviation vs metric */
     const char *metar_lbl, *metar_opts;          /* raw vs decoded */
     const char *follow_lbl;                      /* stick to selected flight */
     const char *mtr_wind, *mtr_gust, *mtr_calm, *mtr_vis, *mtr_cavok;
     const char *wifi_no_ap, *wifi_badpass;
     const char *night_auto_lbl;
-    const char *update_banner;   /* new release available, %s = tag */
     const char *apt_mode_opts;   /* dropdown: show only / hide */
     const char *arr_fmt;         /* local arrival time, %s = HH:MM */
     const char *avg_word, *best_word;
@@ -100,10 +99,11 @@ typedef struct {
 
 const lang_t *L(void);
 
-/* Localized weather description for a WMO code. */
+/* Weather description for a WMO code. */
 const char *lang_weather_desc(int code);
 
 /* 8-sector compass label ("NW") for a bearing in degrees. */
 const char *lang_compass(int deg);
 
-const char *lang_metar_wx(const char *code, int lang);  /* 0 en, 1 pl, 2 hu */
+/* Plain word for a METAR weather group, NULL when unknown. */
+const char *lang_metar_wx(const char *code);

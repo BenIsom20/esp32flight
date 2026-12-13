@@ -96,4 +96,39 @@ sed -n '/^static int parse_hhmm/,/^}/p' main/ui_settings.c >> "$tmp/hhmm_tests.c
 cc -o "$tmp/hhmm_tests" "$tmp/hhmm_tests.c"
 "$tmp/hhmm_tests"
 
+# ---- message text clean-up (extracted from isoms.c) ----
+cat > "$tmp/clean_tests.c" <<'EOF'
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+int isoms_clean_text(const char *in, char *out, int size);
+int main(void)
+{
+    struct { const char *in, *want; int size; } t[] = {
+        {"  plain\nlines \n", "plain\nlines", 64},
+        {"Hi \xF0\x9F\x98\x80 you\xE2\x80\x99re in\xE2\x80\xA6", "Hi you're in...", 64},
+        {"\xE2\x9D\xA4\xEF\xB8\x8F", "", 64},
+        {"caf\xC3\xA9 \xC5\xBC", "caf\xC3\xA9 \xC5\xBC", 64},
+        {"abcdef\xC3\xA9", "abcdef", 8},
+        {"a\xFF\xC3", "a", 64},
+    };
+    int fails = 0;
+    for (unsigned i = 0; i < sizeof(t)/sizeof(t[0]); i++) {
+        char out[64];
+        int n = isoms_clean_text(t[i].in, out, t[i].size);
+        if (strcmp(out, t[i].want) != 0 || n != (int)strlen(out)) {
+            printf("FAIL clean_text %u: got '%s'\n", i, out);
+            fails++;
+        }
+    }
+    if (fails == 0) {
+        printf("isoms_clean_text: all ok\n");
+    }
+    return fails;
+}
+EOF
+sed -n '/^static const char \*utf8_next/,/^}/p; /^int isoms_clean_text/,/^}/p' main/isoms.c >> "$tmp/clean_tests.c"
+cc -o "$tmp/clean_tests" "$tmp/clean_tests.c"
+"$tmp/clean_tests"
+
 echo "host tests passed"
