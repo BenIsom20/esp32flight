@@ -108,7 +108,7 @@ All optional, configured in the web panel (Settings tab) or on the device (gear 
 <details>
 <summary><b>Family messages (the Isoms airline)</b></summary>
 
-Messages to a private Telegram bot arrive as gold planes from Isoms International. A message stays sealed until its flight lands 15 minutes later (`/urgent text`: one minute); the sender hears about the departure and when it was opened. Opened ones stay in the logbook, up to 100 flights.
+Messages to a private Telegram bot arrive as gold planes from Isoms International. Each shows on the same detail, map and radar screens as a real flight, with made-up figures. A message stays sealed until its flight lands 15 minutes later (`/urgent text`: one minute); the sender hears about the departure and when it was opened. Opened ones stay in the logbook, up to 100 flights.
 
 1. In Telegram, send `/newbot` to [@BotFather](https://t.me/BotFather) and copy the token.
 2. Enter it as **Telegram bot token** (device: gear icon, Integrations) and save. Never put it in a source file.

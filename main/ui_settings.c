@@ -455,6 +455,9 @@ static void save_cb(lv_event_t *e)
     cfg->alt_max_ft = atoi(lv_textarea_get_text(s_ta_altmax));
     cfg->filter_apt_exclude = lv_dropdown_get_selected(s_dd_aptmode) == 1;
     cfg->cpa_all = lv_dropdown_get_selected(s_dd_cpa_scope) == 1;
+#ifdef APKFLIGHT
+    bool new_theme = cfg->theme != (int)lv_dropdown_get_selected(s_dd_theme);
+#endif
     cfg->theme = lv_dropdown_get_selected(s_dd_theme);
     ESP_LOGI("settings", "device save: theme=%d fixed=%d",
              cfg->theme, cfg->use_fixed_loc);
@@ -464,8 +467,12 @@ static void save_cb(lv_event_t *e)
     /* App build: no process restart. Signal the flight task to re-apply
      * location/radius live, then just close the settings overlay. */
     extern void apk_settings_touch(void);
+    extern void apk_restart(void);
     apk_settings_touch();
     close_overlay();
+    if (new_theme) {
+        apk_restart();   /* most screens take their colours when built */
+    }
     return;
 #else
     lv_obj_t *msg = lv_label_create(s_overlay);

@@ -1,4 +1,5 @@
 #include "logos.h"
+#include "ui_isoms.h"
 #include "esp_http_client.h"
 #include <errno.h>
 
@@ -383,6 +384,9 @@ const lv_img_dsc_t *logos_get(const char *airline_icao)
 {
     if (airline_icao == NULL || strlen(airline_icao) != 3) {
         return NULL;
+    }
+    if (strcmp(airline_icao, ISOMS_LOGO_CODE) == 0) {
+        return ui_isoms_logo();
     }
     if (strcasecmp(airline_icao, "RGA") == 0) {
         return rega_logo();

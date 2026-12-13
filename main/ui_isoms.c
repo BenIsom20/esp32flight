@@ -1,6 +1,5 @@
 #include "ui_isoms.h"
 
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,10 +13,11 @@
 #include "lvgl_port.h"
 #include "settings.h"
 #include "theme.h"
-#include "tilemap.h"
 #include "tz.h"
 #include "ui.h"
 #include "ui_settings.h"
+
+#define LOGO_PX 90             /* the size of the airline logos */
 
 LV_IMG_DECLARE(img_plane);
 LV_IMG_DECLARE(img_isoms);
@@ -37,10 +37,6 @@ LV_IMG_DECLARE(img_isoms);
 #define F_14    UIFONT(&font_pl_14, &font_pl_8)
 
 #define HEAD_H  UISY(56)
-#define FOOT_H  UISY(124)
-#define MAP_W   LV_HOR_RES
-#define MAP_H   (LV_VER_RES - HEAD_H - FOOT_H)
-#define PATH_PTS 33
 
 /* waiting flights, newest first; refreshed by the one-second timer */
 static isoms_flight_t s_wait[24];
@@ -169,11 +165,107 @@ void ui_isoms_row_reset(lv_obj_t *row)
     lv_img_set_zoom(lv_obj_get_child(row, 4), (uint16_t)(256 * UISY(40) / 90));
 }
 
-void ui_isoms_row_open(int i)
+uint32_t ui_isoms_row_no(int i)
 {
-    if (i >= 0 && i < s_wait_n) {
-        ui_isoms_open_flight(s_wait[i].no);
+    return i >= 0 && i < s_wait_n ? s_wait[i].no : 0;
+}
+
+/* ---------- a flight as an aircraft ---------- */
+
+static char s_eta[32];
+
+const char *ui_isoms_eta(void)
+{
+    return s_eta;
+}
+
+bool ui_isoms_data(uint32_t no, aircraft_t *ac, route_info_t *rt, char *airline, size_t n)
+{
+    isoms_flight_t f;
+    if (!isoms_get(no, &f)) {
+        return false;
     }
+    bool down = f.state != ISOMS_AIR;
+    if (down) {
+        strlcpy(s_eta, "landed", sizeof(s_eta));
+    } else {
+        eta_text(&f, s_eta, sizeof(s_eta));
+    }
+
+    memset(ac, 0, sizeof(*ac));
+    snprintf(ac->hex, sizeof(ac->hex), "!%u", (unsigned)no);
+    snprintf(ac->callsign, sizeof(ac->callsign), no < 100 ? "Isoms %u" : "Isoms%u", (unsigned)no);
+    strlcpy(ac->reg, "N150MS", sizeof(ac->reg));
+    strlcpy(ac->type_icao, "B789", sizeof(ac->type_icao));
+    strlcpy(ac->type_desc, "BOEING 787-9", sizeof(ac->type_desc));
+    strlcpy(ac->category, "A5", sizeof(ac->category));
+    strlcpy(ac->squawk, "1500", sizeof(ac->squawk));
+
+    /* climb, cruise, descent */
+    float p = isoms_progress(&f);
+    int phase = p < 0.15f ? 0 : p < 0.8f ? 1 : 2;
+    static const int k_alt[3] = { 18000, 37000, 9000 };
+    static const int k_gs[3] = { 340, 488, 262 };
+    static const int k_vr[3] = { 2240, 0, -1600 };
+    ac->on_ground = down;
+    ac->alt_baro_ft = down ? 0 : k_alt[phase];
+    ac->gs_kts = down ? 0 : k_gs[phase];
+    ac->baro_rate_fpm = down ? 0 : k_vr[phase];
+
+    memset(rt, 0, sizeof(*rt));
+    strlcpy(rt->callsign, ac->callsign, sizeof(rt->callsign));
+    strlcpy(rt->airline_icao, ISOMS_LOGO_CODE, sizeof(rt->airline_icao));
+    strlcpy(rt->origin.icao, "ISOM", sizeof(rt->origin.icao));
+    strlcpy(rt->origin.iata, "ISM", sizeof(rt->origin.iata));
+    strlcpy(rt->origin.city, ISOMS_ORIGIN, sizeof(rt->origin.city));
+    strlcpy(rt->destination.icao, "KPVU", sizeof(rt->destination.icao));
+    strlcpy(rt->destination.iata, "PVU", sizeof(rt->destination.iata));
+    strlcpy(rt->destination.city, isoms_home_name(), sizeof(rt->destination.city));
+    rt->valid = isoms_route(&rt->origin.lat, &rt->origin.lon,
+                            &rt->destination.lat, &rt->destination.lon);
+
+    float trk;
+    ac->has_pos = isoms_position(&f, &ac->lat, &ac->lon, &trk);
+    if (ac->has_pos) {
+        double hlat = rt->destination.lat, hlon = rt->destination.lon;
+        ac->track_deg = trk;
+        ac->dist_nm = (float)(geo_haversine_km(hlat, hlon, ac->lat, ac->lon) / 1.852);
+        ac->dir_deg = (float)geo_bearing_deg(hlat, hlon, ac->lat, ac->lon);
+    }
+    if (down && ac->has_pos) {
+        ac->lat = rt->destination.lat;   /* exactly, or it reads 99% */
+        ac->lon = rt->destination.lon;
+        ac->dist_nm = 0;
+    }
+    snprintf(airline, n, "From %s", f.sender);
+    return true;
+}
+
+const lv_img_dsc_t *ui_isoms_logo(void)
+{
+    static lv_img_dsc_t dsc;
+    static uint8_t *px;
+    const int bpp = LV_IMG_PX_SIZE_ALPHA_BYTE;
+    if (px == NULL) {
+        px = heap_caps_malloc(LOGO_PX * LOGO_PX * bpp, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (px == NULL) {
+            return NULL;
+        }
+        int w = img_isoms.header.w;
+        for (int y = 0; y < LOGO_PX; y++) {
+            for (int x = 0; x < LOGO_PX; x++) {
+                memcpy(px + (y * LOGO_PX + x) * bpp,
+                       img_isoms.data + (y * w / LOGO_PX * w + x * w / LOGO_PX) * bpp,
+                       (size_t)bpp);
+            }
+        }
+        dsc.header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA;
+        dsc.header.w = LOGO_PX;
+        dsc.header.h = LOGO_PX;
+        dsc.data = px;
+        dsc.data_size = (uint32_t)LOGO_PX * LOGO_PX * bpp;
+    }
+    return &dsc;
 }
 
 /* ---------- gold planes on the radar ---------- */
@@ -207,35 +299,16 @@ void ui_isoms_draw(lv_obj_t *panel, isoms_place_t place)
     }
 }
 
-/* ---------- the overlay: flight, message or logbook ---------- */
+/* ---------- the overlay: message or logbook ---------- */
 
 static lv_obj_t *s_ov;
-static uint32_t  s_ov_no;            /* flight on the flight screen, 0 = another page */
-static isoms_state_t s_ov_state;
-static lv_obj_t *s_plane, *s_bar, *s_count, *s_note, *s_map_img;
-static lv_obj_t *s_line, *s_mark[2], *s_code[2];
-static lv_point_t s_path[PATH_PTS];
-
-/* route map behind the flight screen; the buffer lives as long as the screen */
-static uint16_t     *s_tiles;
-static lv_img_dsc_t  s_tiles_dsc;
-static tile_view_t   s_view;
-static bool          s_view_ok;
-static bool          s_job_busy;
-static int           s_map_tries;
-static unsigned      s_map_gen;      /* bumped whenever the screen goes away */
 
 static void ov_close(void)
 {
-    s_map_gen++;
-    s_ov_no = 0;
     if (s_ov != NULL) {
         lv_obj_del(s_ov);
         s_ov = NULL;
     }
-    s_view_ok = false;
-    free(s_tiles);
-    s_tiles = NULL;
 }
 
 static void ov_close_cb(lv_event_t *e)
@@ -283,7 +356,7 @@ static void ov_new(const char *title, const char *sub, bool book_btn)
 
 /* ---- message page ---- */
 
-static void show_message(uint32_t no)
+void ui_isoms_show_message(uint32_t no)
 {
     isoms_flight_t f;
     char *text;
@@ -318,143 +391,6 @@ static void show_message(uint32_t no)
     free(text);
 }
 
-static void open_msg_cb(lv_event_t *e)
-{
-    show_message((uint32_t)(uintptr_t)lv_event_get_user_data(e));
-}
-
-/* ---- flight page ---- */
-
-static double merc(double lat)
-{
-    return log(tan(M_PI / 4.0 + lat * M_PI / 360.0)) * 180.0 / M_PI;
-}
-
-/* Position on the flight screen. Without map tiles (no internet, no
- * memory) the route is simply fitted into the empty map area. */
-static void project(double lat, double lon, lv_coord_t *x, lv_coord_t *y)
-{
-    double ola, olo, dla, dlo;
-    isoms_route(&ola, &olo, &dla, &dlo);
-    lon = geo_lon_unwrap(dlo, lon);
-    if (s_view_ok) {
-        int xx, yy;
-        tilemap_project(&s_view, lat, lon, &xx, &yy);
-        *x = (lv_coord_t)xx;
-        *y = (lv_coord_t)(yy + HEAD_H);
-        return;
-    }
-    olo = geo_lon_unwrap(dlo, olo);
-    double cx = (olo + dlo) / 2, cy = (merc(ola) + merc(dla)) / 2;
-    double kx = MAP_W * 0.7 / fmax(fabs(olo - dlo), 0.01);
-    double ky = MAP_H * 0.6 / fmax(fabs(merc(ola) - merc(dla)), 0.01);
-    double k = fmin(kx, ky);
-    *x = (lv_coord_t)(MAP_W / 2 + (lon - cx) * k);
-    *y = (lv_coord_t)(HEAD_H + MAP_H / 2 - (merc(lat) - cy) * k);
-}
-
-static void place_code(lv_obj_t *l, lv_coord_t x, lv_coord_t y)
-{
-    lv_obj_update_layout(l);
-    lv_coord_t w = lv_obj_get_width(l), h = lv_obj_get_height(l);
-    x -= w / 2;
-    y += UISY(10);
-    if (x < UISX(6)) x = UISX(6);
-    if (x > MAP_W - w - UISX(6)) x = MAP_W - w - UISX(6);
-    if (y > HEAD_H + MAP_H - h) y -= h + UISY(20);
-    lv_obj_set_pos(l, x, y);
-}
-
-static void layout_route(void)
-{
-    double ola, olo, dla, dlo;
-    if (!isoms_route(&ola, &olo, &dla, &dlo)) {
-        return;
-    }
-    for (int i = 0; i < PATH_PTS; i++) {
-        double lat, lon;
-        geo_gc_point(ola, olo, dla, dlo, (double)i / (PATH_PTS - 1), &lat, &lon);
-        project(lat, lon, &s_path[i].x, &s_path[i].y);
-    }
-    lv_line_set_points(s_line, s_path, PATH_PTS);
-    for (int i = 0; i < 2; i++) {
-        lv_point_t p = s_path[i == 0 ? 0 : PATH_PTS - 1];
-        lv_obj_set_pos(s_mark[i], p.x - 6, p.y - 6);
-        place_code(s_code[i], p.x, p.y);
-    }
-}
-
-/* runs in the tile worker */
-static void map_job(void)
-{
-    unsigned gen = 0;
-    double ola = 0, olo = 0, dla = 0, dlo = 0;
-    bool go = false;
-    if (lvgl_port_lock(-1)) {
-        gen = s_map_gen;
-        go = s_ov != NULL && s_ov_no != 0 && isoms_route(&ola, &olo, &dla, &dlo);
-        lvgl_port_unlock();
-    }
-    uint16_t *px = NULL;
-    tile_view_t view;
-    bool ok = false;
-    if (go) {
-        olo = geo_lon_unwrap(dlo, olo);
-        double mlat = fabs(ola - dla) * 0.2 + 0.4, mlon = fabs(olo - dlo) * 0.15 + 0.8;
-        px = heap_caps_malloc((size_t)MAP_W * MAP_H * 2, MALLOC_CAP_SPIRAM);
-        ok = px != NULL && tilemap_render(px, MAP_W, MAP_H, fmin(ola, dla) - mlat,
-                                          fmax(ola, dla) + mlat, fmin(olo, dlo) - mlon,
-                                          fmax(olo, dlo) + mlon, &view);
-    }
-    if (lvgl_port_lock(-1)) {
-        if (ok && gen == s_map_gen && s_map_img != NULL) {
-            s_tiles = px;
-            px = NULL;
-            s_view = view;
-            s_view_ok = true;
-            s_tiles_dsc.header.always_zero = 0;
-            s_tiles_dsc.header.cf = LV_IMG_CF_TRUE_COLOR;
-            s_tiles_dsc.header.w = MAP_W;
-            s_tiles_dsc.header.h = MAP_H;
-            s_tiles_dsc.data = (const uint8_t *)s_tiles;
-            s_tiles_dsc.data_size = (uint32_t)MAP_W * MAP_H * 2;
-            lv_img_set_src(s_map_img, &s_tiles_dsc);
-            layout_route();
-        }
-        s_job_busy = false;
-        lvgl_port_unlock();
-    }
-    free(px);
-}
-
-/* countdown, bar and plane; once a second */
-static void update_flight(const isoms_flight_t *f)
-{
-    int left = isoms_seconds_left(f);
-    char buf[32];
-    if (f->state != ISOMS_AIR) {
-        strlcpy(buf, "LANDED", sizeof(buf));
-    } else if (left < 0) {
-        strlcpy(buf, "--:--", sizeof(buf));
-    } else {
-        snprintf(buf, sizeof(buf), "%d:%02d", left / 60, left % 60);
-    }
-    set_text(s_count, buf);
-    lv_bar_set_value(s_bar, (int)(isoms_progress(f) * 1000.0f), LV_ANIM_OFF);
-
-    double lat, lon;
-    float trk;
-    if (isoms_position(f, &lat, &lon, &trk)) {
-        lv_coord_t x, y;
-        project(lat, lon, &x, &y);
-        if (lv_obj_get_style_x(s_plane, 0) != x - 14 || lv_obj_get_style_y(s_plane, 0) != y - 14) {
-            lv_obj_set_pos(s_plane, x - 14, y - 14);
-        }
-        lv_img_set_angle(s_plane, (int16_t)(trk * 10));
-        lv_obj_clear_flag(s_plane, LV_OBJ_FLAG_HIDDEN);
-    }
-}
-
 void ui_isoms_open_flight(uint32_t no)
 {
     isoms_flight_t f;
@@ -462,98 +398,11 @@ void ui_isoms_open_flight(uint32_t no)
         return;
     }
     if (f.state == ISOMS_OPENED) {
-        show_message(no);
+        ui_isoms_show_message(no);
         return;
     }
-    char buf[96];
-    snprintf(buf, sizeof(buf), "Isoms Flight %u", (unsigned)no);
-    ov_new(buf, "The Isoms airline", true);
-    s_ov_no = no;
-    s_ov_state = f.state;
-
-    double ola, olo, dla, dlo;
-    bool have_route = isoms_route(&ola, &olo, &dla, &dlo);
-
-    lv_obj_t *sea = lv_obj_create(s_ov);
-    lv_obj_set_size(sea, MAP_W, MAP_H);
-    lv_obj_set_pos(sea, 0, HEAD_H);
-    lv_obj_set_style_bg_color(sea, COL_PANEL, 0);
-    plain(sea);
-    s_map_img = lv_img_create(s_ov);
-    lv_obj_set_pos(s_map_img, 0, HEAD_H);
-
-    s_line = lv_line_create(s_ov);
-    lv_obj_set_style_line_width(s_line, 3, 0);
-    lv_obj_set_style_line_color(s_line, COL_GOLD, 0);
-    lv_obj_set_style_line_opa(s_line, LV_OPA_70, 0);
-    lv_obj_set_style_line_rounded(s_line, true, 0);
-    const char *ends[2] = { ISOMS_ORIGIN, isoms_home_name() };
-    for (int i = 0; i < 2; i++) {
-        s_mark[i] = lv_obj_create(s_ov);
-        plain(s_mark[i]);
-        lv_obj_set_size(s_mark[i], 12, 12);
-        lv_obj_set_style_radius(s_mark[i], LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(s_mark[i], COL_GOLD, 0);
-        lv_obj_set_style_border_width(s_mark[i], 2, 0);
-        lv_obj_set_style_border_color(s_mark[i], COL_BG, 0);
-        s_code[i] = label(s_ov, F_14, COL_TEXT, ends[i]);
-        lv_obj_set_style_bg_color(s_code[i], COL_BG, 0);
-        lv_obj_set_style_bg_opa(s_code[i], LV_OPA_70, 0);
-        lv_obj_set_style_pad_hor(s_code[i], UISX(6), 0);
-    }
-    s_plane = lv_img_create(s_ov);
-    lv_img_set_src(s_plane, &img_plane);
-    lv_obj_set_style_img_recolor(s_plane, COL_GOLD, 0);
-    lv_obj_set_style_img_recolor_opa(s_plane, LV_OPA_COVER, 0);
-    lv_img_set_zoom(s_plane, UIZOOM(450));
-    lv_obj_add_flag(s_plane, LV_OBJ_FLAG_HIDDEN);
-    if (have_route) {
-        layout_route();
-        lv_obj_t *cr = label(s_ov, F_14, lv_color_hex(0x9a9a9a), tilemap_source_credit());
-        lv_obj_align(cr, LV_ALIGN_BOTTOM_RIGHT, -UISX(8), -FOOT_H);
-    } else {
-        lv_obj_add_flag(s_line, LV_OBJ_FLAG_HIDDEN);
-        for (int i = 0; i < 2; i++) {
-            lv_obj_add_flag(s_mark[i], LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(s_code[i], LV_OBJ_FLAG_HIDDEN);
-        }
-    }
-
-    lv_obj_t *foot = lv_obj_create(s_ov);
-    lv_obj_set_size(foot, LV_HOR_RES, FOOT_H);
-    lv_obj_align(foot, LV_ALIGN_BOTTOM_MID, 0, 0);
-    lv_obj_set_style_bg_color(foot, COL_BG, 0);
-    plain(foot);
-    snprintf(buf, sizeof(buf), "From %s", f.sender);
-    lv_obj_set_pos(label(foot, F_20, COL_TEXT, buf), UISX(18), UISY(12));
-    snprintf(buf, sizeof(buf), "%s " LV_SYMBOL_RIGHT " %s", ISOMS_ORIGIN, isoms_home_name());
-    lv_obj_t *rt = label(foot, F_16, COL_DIM, buf);
-    lv_obj_set_pos(rt, UISX(18), UISY(42));
-    lv_obj_set_width(rt, UISX(430));
-    lv_label_set_long_mode(rt, LV_LABEL_LONG_DOT);
-
-    s_bar = lv_bar_create(foot);
-    lv_obj_set_size(s_bar, UISX(430), UISY(12));
-    lv_obj_set_pos(s_bar, UISX(18), UISY(84));
-    lv_bar_set_range(s_bar, 0, 1000);
-    lv_obj_set_style_bg_color(s_bar, COL_ROW, 0);
-    lv_obj_set_style_bg_color(s_bar, COL_GOLD, LV_PART_INDICATOR);
-
-    s_count = label(foot, F_BIG, COL_GOLD, "");
-    s_note = label(foot, F_14, COL_DIM, LV_SYMBOL_ENVELOPE "  Sealed until landing");
-    if (f.state == ISOMS_LANDED) {
-        lv_obj_align(s_count, LV_ALIGN_TOP_RIGHT, -UISX(98), UISY(8));
-        lv_obj_add_flag(s_note, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_t *b = button(foot, LV_SYMBOL_ENVELOPE "  Open message", F_20, COL_GOLD, COL_INK,
-                             open_msg_cb, (void *)(uintptr_t)no);
-        lv_obj_set_size(b, UISX(290), UISY(62));
-        lv_obj_align(b, LV_ALIGN_BOTTOM_RIGHT, -UISX(18), -UISY(12));
-    } else {
-        lv_obj_align(s_count, LV_ALIGN_TOP_RIGHT, -UISX(98), UISY(26));
-        lv_obj_align(s_note, LV_ALIGN_TOP_RIGHT, -UISX(60), UISY(76));
-    }
-    update_flight(&f);
-    s_map_tries = 0;
+    ov_close();
+    ui_show_isoms(no, true);
 }
 
 /* ---- logbook page ---- */
@@ -623,6 +472,11 @@ static void ban_close(void)
         lv_obj_del_async(s_ban);     /* also called from its own events */
         s_ban = NULL;
     }
+}
+
+void ui_isoms_banner_close(void)
+{
+    ban_close();
 }
 
 static void ban_close_cb(lv_event_t *e)
@@ -741,11 +595,6 @@ static void on_change(void)
     }
     s_landed_before = landed;
     s_started = true;
-
-    isoms_flight_t f;
-    if (s_ov_no != 0 && isoms_get(s_ov_no, &f) && f.state != s_ov_state) {
-        ui_isoms_open_flight(s_ov_no);   /* it landed: show the button */
-    }
 }
 
 static void second_cb(lv_timer_t *t)
@@ -764,13 +613,9 @@ static void second_cb(lv_timer_t *t)
         ui_list_refresh();
     }
 
-    isoms_flight_t f;
-    if (s_ov_no != 0 && isoms_get(s_ov_no, &f)) {
-        update_flight(&f);
-        /* the map comes from the worker; a failed try is repeated calmly */
-        if (!s_view_ok && !s_job_busy && s_map_tries < 120 && s_map_tries++ % 30 == 0) {
-            s_job_busy = tilemap_worker_submit(map_job);
-        }
+    /* a selected flight moves, and its screens change when it lands */
+    if (changed || time(NULL) % 5 == 0) {
+        ui_isoms_refresh();
     }
 
     if (s_ban != NULL) {

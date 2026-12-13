@@ -35,6 +35,7 @@
 #include "tz.h"
 #include "weather.h"
 #include "ui_isoms.h"
+#include "isoms.h"
 #include "ui_map.h"
 #include "ui_settings.h"
 
@@ -118,6 +119,15 @@ static shown_flight_t *s_shown;
 static int  s_shown_count;
 static int  s_selected = -1;
 static char s_selected_hex[ICAO_HEX_LEN];
+/* A selected Isoms flight is drawn from an extra entry behind the aircraft;
+ * its hex is "!<flight number>", which no real aircraft has. */
+#define ISOMS_SLOT MAX_SHOWN
+static uint32_t s_isoms_no;
+
+static bool have_selection(void)
+{
+    return s_selected == ISOMS_SLOT || (s_selected >= 0 && s_selected < s_shown_count);
+}
 
 static lv_obj_t *s_status_label;
 static lv_obj_t *s_weather_label;
@@ -817,10 +827,41 @@ static const char *airline_code(const aircraft_t *ac, const route_info_t *rt)
 
 static void map_click_cb(lv_event_t *e)
 {
-    if (s_selected >= 0 && s_selected < s_shown_count) {
+    if (have_selection()) {
         const route_info_t *rt = s_shown[s_selected].route.callsign[0]
                                      ? &s_shown[s_selected].route : NULL;
         ui_map_open(&s_shown[s_selected].ac, rt);
+    }
+}
+
+static void isoms_msg_cb(lv_event_t *e)
+{
+    (void)e;
+    isoms_flight_t f;
+    if (s_selected != ISOMS_SLOT || !isoms_get(s_isoms_no, &f)) {
+        return;
+    }
+    if (f.state == ISOMS_AIR) {
+        ui_toast("Sealed until landing");
+    } else {
+        ui_isoms_show_message(s_isoms_no);
+    }
+}
+
+static bool fill_isoms_slot(void)
+{
+    shown_flight_t *sf = &s_shown[ISOMS_SLOT];
+    memset(sf, 0, sizeof(*sf));
+    return ui_isoms_data(s_isoms_no, &sf->ac, &sf->route, sf->airline, sizeof(sf->airline));
+}
+
+/* The countdown of an Isoms flight, else the time the speed gives */
+static void eta_for(char *dst, size_t n, const route_info_t *rt, double remaining_km, float gs_kts)
+{
+    if (strcmp(rt->airline_icao, ISOMS_LOGO_CODE) == 0) {
+        strlcpy(dst, ui_isoms_eta(), n);
+    } else {
+        format_eta(dst, n, remaining_km, gs_kts);
     }
 }
 
@@ -887,7 +928,12 @@ static void row_click_cb(lv_event_t *e)
     if (idx >= 0 && idx < s_list_plane_rows) {
         int next = s_row_plane_idx[idx];
         if (next < -1) {
-            ui_isoms_row_open(-2 - next);
+            uint32_t no = ui_isoms_row_no(-2 - next);
+            isoms_flight_t f;
+            if (isoms_get(no, &f)) {
+                /* a landed one needs the detail view for its button */
+                ui_show_isoms(no, f.state != ISOMS_AIR);
+            }
             return;
         }
         if (s_view_mode == VIEW_RADAR) {
@@ -924,7 +970,7 @@ static void cycle_timer_cb(lv_timer_t *t)
         return;   /* hold for 30 s after any manual tap/selection */
     }
     s_radar_ext_hex[0] = '\0';
-    s_selected = (s_selected + 1) % s_shown_count;
+    s_selected = s_selected >= s_shown_count ? 0 : (s_selected + 1) % s_shown_count;
     strlcpy(s_selected_hex, s_shown[s_selected].ac.hex, sizeof(s_selected_hex));
     render_list_selection();
     render_right();
@@ -1046,7 +1092,7 @@ void ui_set_view(int mode)
     /* 5 and 6 are screenshot helpers for the desktop build: overlays that
      * normally need a tap (route map / photo of the selected flight) */
     if (mode == 5 || mode == 6) {
-        if (s_selected >= 0 && s_selected < s_shown_count) {
+        if (have_selection()) {
             const shown_flight_t *sf = &s_shown[s_selected];
             const route_info_t *rt =
                 sf->route.callsign[0] && sf->route.valid ? &sf->route : NULL;
@@ -1610,7 +1656,7 @@ static void build_map_panel(lv_obj_t *scr)
 
 static void render_map_panel(void)
 {
-    if (s_selected < 0 || s_selected >= s_shown_count) {
+    if (!have_selection()) {
         lv_obj_add_flag(s_emb_line, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_emb_orig, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_emb_dest, LV_OBJ_FLAG_HIDDEN);
@@ -1733,7 +1779,7 @@ static void render_map_panel(void)
         double remaining = geo_haversine_km(ac->lat, ac->lon,
                                             rt->destination.lat, rt->destination.lon);
         char eta[40];
-        format_eta(eta, sizeof(eta), remaining, ac->gs_kts);
+        eta_for(eta, sizeof(eta), rt, remaining, ac->gs_kts);
         char ua[20], us[20];
         snprintf(buf, sizeof(buf), "%s   %s   %d%%, %.0f km to go   %s",
                  units_alt(ac->alt_baro_ft, ua, sizeof(ua)),
@@ -2106,7 +2152,7 @@ static void flight_card_update(flight_card_t *c, const char *callsign,
             lv_obj_clear_flag(c->bar, LV_OBJ_FLAG_HIDDEN);
 
             char eta[40];
-            format_eta(eta, sizeof(eta), remaining, gs_kts);
+            eta_for(eta, sizeof(eta), rt, remaining, gs_kts);
             if (on_ground) {
                 snprintf(sbuf, sizeof(sbuf), "%s   %d%%, %.0f km to go%s%s",
                          L()->ground, pct, remaining, eta[0] ? "   " : "", eta);
@@ -3235,7 +3281,7 @@ static void render_radar_panel(void)
         }
     }
 
-    const aircraft_t *selac = (s_selected >= 0 && s_selected < s_shown_count)
+    const aircraft_t *selac = have_selection()
                                   ? &s_shown[s_selected].ac : NULL;
     const amb_target_t *ext_ac = NULL;
     if (s_radar_ext_hex[0]) {
@@ -5216,6 +5262,8 @@ static void render_stats_panel(void)
     }
 }
 
+static lv_obj_t *s_btn_photo, *s_btn_isoms;
+
 static void build_detail(lv_obj_t *scr)
 {
     lv_obj_t *panel = make_panel(scr);
@@ -5310,6 +5358,14 @@ static void build_detail(lv_obj_t *scr)
     lv_obj_t *pl = make_label(btn_photo, s_f_name, COL_TEXT);
     lv_label_set_text(pl, LV_SYMBOL_IMAGE);
     lv_obj_center(pl);
+    s_btn_photo = btn_photo;
+
+    s_btn_isoms = lv_btn_create(s_detail_content);
+    lv_obj_set_size(s_btn_isoms, s_big ? UISX(230) : UISX(190), s_big ? UISY(48) : UISY(40));
+    lv_obj_align(s_btn_isoms, LV_ALIGN_TOP_RIGHT, 0, s_big ? UISY(60) : UISY(50));
+    lv_obj_add_event_cb(s_btn_isoms, isoms_msg_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_flag(s_btn_isoms, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_center(make_label(s_btn_isoms, s_f_name, COL_TEXT));
 
     /* Route: ORIG -> DEST */
     s_orig_code = make_label(s_detail_content, s_f_code, COL_TEXT);
@@ -5507,7 +5563,7 @@ static void motion_tick_cb(lv_timer_t *timer)
     }
 
     /* 3) Embedded detail map view */
-    if (s_view_mode == VIEW_MAP && s_selected >= 0 && s_selected < s_shown_count &&
+    if (s_view_mode == VIEW_MAP && have_selection() &&
         s_shown[s_selected].ac.has_pos) {
         int mi = motion_find_hex(s_shown[s_selected].ac.hex);
         if (mi >= 0 && s_mot[mi].valid) {
@@ -5524,7 +5580,7 @@ static void motion_tick_cb(lv_timer_t *timer)
 
 void ui_init(void)
 {
-    s_shown = heap_caps_calloc(MAX_SHOWN, sizeof(*s_shown), MALLOC_CAP_SPIRAM);
+    s_shown = heap_caps_calloc(MAX_SHOWN + 1, sizeof(*s_shown), MALLOC_CAP_SPIRAM);
     assert(s_shown != NULL);
     ui_isoms_init();
 
@@ -5659,7 +5715,11 @@ static void render_list_selection(void)
         memset(s_row_sel_shadow, 3, sizeof(s_row_sel_shadow));
     }
     for (int i = 0; i < MAX_SHOWN; i++) {
-        bool sel = i < s_list_plane_rows && s_row_plane_idx[i] == s_selected;
+        bool sel = i < s_list_plane_rows &&
+                   (s_row_plane_idx[i] < -1
+                        ? s_selected == ISOMS_SLOT &&
+                          ui_isoms_row_no(-2 - s_row_plane_idx[i]) == s_isoms_no
+                        : s_row_plane_idx[i] == s_selected);
         if (s_row_sel_shadow[i] == (uint8_t)sel) {
             continue;
         }
@@ -5677,7 +5737,7 @@ static void render_list_selection(void)
 
 static void render_detail(void)
 {
-    if (s_selected < 0 || s_selected >= s_shown_count) {
+    if (!have_selection()) {
         lv_obj_add_flag(s_detail_content, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(s_detail_empty, LV_OBJ_FLAG_HIDDEN);
         return;
@@ -5709,6 +5769,21 @@ static void render_detail(void)
     const route_info_t *rt = s_shown[s_selected].route.callsign[0] ? &s_shown[s_selected].route : NULL;
 
     lv_label_set_text(s_callsign_label, ac->callsign[0] ? ac->callsign : ac->hex);
+
+    /* a message flight has no photo but a button for its message */
+    if (s_selected == ISOMS_SLOT) {
+        bool down = ac->on_ground;
+        lv_obj_t *l = lv_obj_get_child(s_btn_isoms, 0);
+        lv_label_set_text(l, down ? LV_SYMBOL_ENVELOPE "  Open message"
+                                  : LV_SYMBOL_ENVELOPE "  Sealed");
+        lv_obj_set_style_text_color(l, down ? lv_color_hex(0x2a1d00) : COL_DIM, 0);
+        lv_obj_set_style_bg_color(s_btn_isoms, down ? lv_color_hex(0xffd166) : COL_ROW, 0);
+        lv_obj_clear_flag(s_btn_isoms, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_btn_photo, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_btn_isoms, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(s_btn_photo, LV_OBJ_FLAG_HIDDEN);
+    }
 
     if (s_shown[s_selected].iata[0]) {
         lv_label_set_text_fmt(s_airline_label, "%s%s%s",
@@ -5807,7 +5882,7 @@ static void render_detail(void)
         double remaining = geo_haversine_km(ac->lat, ac->lon,
                                             rt->destination.lat, rt->destination.lon);
         char eta[40];
-        format_eta(eta, sizeof(eta), remaining, ac->gs_kts);
+        eta_for(eta, sizeof(eta), rt, remaining, ac->gs_kts);
         snprintf(buf, sizeof(buf), L()->km_to_go_fmt,
                  (int)(prog * 100.0), remaining, eta[0] ? "  -  " : "", eta);
         lv_label_set_text(s_progress_label, buf);
@@ -6009,7 +6084,7 @@ void ui_update(const aircraft_list_t *list)
     }
 
     /* Keep selection pinned to the same aircraft across refreshes. */
-    s_selected = -1;
+    s_selected = s_selected_hex[0] == '!' && fill_isoms_slot() ? ISOMS_SLOT : -1;
     for (int i = 0; i < s_shown_count; i++) {
         if (s_selected_hex[0] && strcmp(s_shown[i].ac.hex, s_selected_hex) == 0) {
             s_selected = i;
@@ -6144,6 +6219,35 @@ void ui_list_refresh(void)
     }
 }
 
+void ui_show_isoms(uint32_t no, bool to_detail)
+{
+    s_isoms_no = no;
+    if (!fill_isoms_slot()) {
+        return;
+    }
+    s_selected = ISOMS_SLOT;
+    strlcpy(s_selected_hex, s_shown[ISOMS_SLOT].ac.hex, sizeof(s_selected_hex));
+    s_radar_ext_hex[0] = '\0';
+    s_radar_apt_icao[0] = '\0';
+    s_radar_bub_off = false;
+    lv_disp_trig_activity(NULL);   /* "pin nearest" waits before it takes over */
+    lv_timer_reset(s_cycle_timer);
+    ui_isoms_banner_close();
+    render_list_selection();
+    if (to_detail && s_view_mode != VIEW_DETAIL) {
+        apply_view(VIEW_DETAIL);
+    } else {
+        render_right();
+    }
+}
+
+void ui_isoms_refresh(void)
+{
+    if (s_selected == ISOMS_SLOT && s_amb == NULL && fill_isoms_slot()) {
+        render_right();
+    }
+}
+
 /* ---------- toast + physical input actions (#13) ---------- */
 
 static lv_obj_t *s_toast;
@@ -6241,7 +6345,8 @@ bool ui_input_action(const char *a)
             return true;
         }
         int d = a[0] == 'n' ? 1 : s_shown_count - 1;
-        s_selected = s_selected < 0 ? 0 : (s_selected + d) % s_shown_count;
+        s_selected = s_selected < 0 || s_selected >= s_shown_count ? 0
+                                                             : (s_selected + d) % s_shown_count;
         strlcpy(s_selected_hex, s_shown[s_selected].ac.hex, sizeof(s_selected_hex));
         render_list_selection();
         render_right();

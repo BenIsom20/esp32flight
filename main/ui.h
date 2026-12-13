@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "flight_model.h"
 
 /* All ui_* functions must be called while holding the LVGL lock
@@ -13,6 +14,10 @@ void ui_init(void);
  * used by the desktop build for screenshot testing. */
 void ui_set_view(int mode);
 void ui_list_refresh(void);      /* redraw the rows of the plane list */
+/* Select an Isoms flight as if it were an aircraft (LVGL task). to_detail:
+ * also leave the current view for the detail view. */
+void ui_show_isoms(uint32_t no, bool to_detail);
+void ui_isoms_refresh(void);     /* the selected Isoms flight moved or landed */
 void ui_prewarm_ambient(void);   /* boot-time screensaver map prefetch */
 void ui_apply_brightness(void); /* re-apply settings brightness after bl_on */
 void ui_toast(const char *text);          /* 2s bottom-center notice, any task */
