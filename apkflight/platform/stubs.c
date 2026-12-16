@@ -46,7 +46,6 @@ void mqtt_pub_backlight_changed(void) { }
 esp_err_t waveshare_esp32_s3_rgb_lcd_init(void) { return ESP_OK; }
 esp_err_t waveshare_rgb_lcd_bl_on(void) { return ESP_OK; }
 esp_err_t waveshare_rgb_lcd_bl_off(void) { return ESP_OK; }
-esp_err_t waveshare_rgb_lcd_buzz(bool on) { (void)on; return ESP_OK; }
 bool waveshare_rgb_lcd_bl_dimmable(void) { return false; }
 esp_err_t waveshare_rgb_lcd_bl_pct(int pct) { (void)pct; return ESP_OK; }
 

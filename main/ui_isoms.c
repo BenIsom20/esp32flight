@@ -642,7 +642,6 @@ static void on_change(void)
             snprintf(text, sizeof(text), "%d Isoms flights have landed. Tap to open.", landed);
         }
         ui_isoms_banner(s_wait[land].no, text, 0);
-        ui_trip_buzz(2, false);
     } else if (s_started && any && newest.no > s_last_no && newest.state == ISOMS_AIR) {
         char eta[32];
         ui_isoms_eta_text(&newest, eta, sizeof(eta));
@@ -651,7 +650,6 @@ static void on_change(void)
         if (s_ban == NULL || s_ban_left > 0) {
             ui_isoms_banner(newest.no, text, 20);
         }
-        ui_trip_buzz(1, false);
     } else if (landed == 0 && s_ban != NULL && s_ban_left == 0 && !trip_is(s_ban_no)) {
         ban_close();
     }

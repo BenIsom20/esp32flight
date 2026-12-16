@@ -4186,6 +4186,7 @@ static void amb_close(void)
            found on the 7B: weather tick after an ambient cycle) */
         s_amb_clock = NULL;
         s_amb_wx = NULL;
+        ui_trip_ambient(NULL, NULL);
         s_amb_note = NULL;
         memset(&s_amb_card, 0, sizeof(s_amb_card));
         memset(&s_amb_apt_card, 0, sizeof(s_amb_apt_card));
@@ -4430,6 +4431,7 @@ static void amb_show(void)
     lv_obj_set_style_pad_all(s_amb_clock, UISY(8), 0);
     lv_obj_align(s_amb_clock, LV_ALIGN_TOP_LEFT, UISX(10), UISY(8));
     lv_label_set_text(s_amb_clock, "");
+    ui_trip_ambient(s_amb, s_amb_clock);
 
     s_amb_wx = make_label(s_amb, UIFONT(&font_pl_16, &font_pl_10), lv_color_hex(0xdddddd));
     lv_obj_set_style_bg_color(s_amb_wx, lv_color_hex(0x000000), 0);

@@ -56,10 +56,8 @@ No crash seen: the last restart was a software restart. The lowest-ever figures 
     The device replies with what it added, so she can catch mistakes.
   - Alternative: record on the device and use an online transcription service. Much more work,
     usually billed, needs another key.
-- [x] **Buzzer when a message arrives** (built 2026-12-16)
-  - Silent at night.
-  - [ ] Test on the real board that the buzzer works. The speaker and mic may need the two
-    small switches on the board set, and a speaker plugged in.
+- [x] ~~Buzzer when a message arrives~~ (removed 2026-12-16: the buzzer has one fixed harsh
+  tone and cannot play anything nicer. Timers now flash the full screen when they end.)
 - [x] Random flight number instead of integer counting (built 2026-12-16)
 - [ ] **Bug in the bot of sending sends to two different hubs instead of just cady's
 - [ ] custom plane for each person

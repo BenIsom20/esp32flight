@@ -67,8 +67,6 @@ esp_err_t waveshare_esp32_s3_rgb_lcd_init(void);
 const char *waveshare_lcd_board_name(void);
 esp_err_t waveshare_rgb_lcd_bl_on(void);
 esp_err_t waveshare_rgb_lcd_bl_off(void);
-/* Buzzer on or off; ESP_ERR_NOT_SUPPORTED on boards without one. */
-esp_err_t waveshare_rgb_lcd_buzz(bool on);
 
 /* Brightness: 5..100 percent. bl_dimmable() says whether this board's
  * backlight hardware can dim at all (CH422G boards are on/off only);
