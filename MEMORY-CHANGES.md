@@ -185,3 +185,38 @@ idf.py -B build-crowpaneladv70 -D SDKCONFIG_DEFAULTS='sdkconfig.defaults;sdkconf
 
 `world.png` then stays in the board's flash, unused (236 KB). A full `flash` would remove it, but it
 also rewrites the assets partition, which erases messages and photos.
+
+# Crossfade with a second buffer, 16 December 2026 (later)
+
+The fade to black could stay black for a while, because the next photo was only decoded once the
+screen was dark. Now, when memory allows, the slideshow holds **two** picture buffers. The next
+photo is decoded into the second one while the current photo is still showing, and then they
+crossfade over 1 second: the new photo comes up over the old one, and the words dip out and come
+back with the new message. Nothing is black any more.
+
+**Memory safety (`main/ui_slides.c`):**
+
+- The second 375 KB buffer is taken only when at least 512 KB of PSRAM stays free after it, and the
+  largest free block is big enough. If not, it asks again every minute.
+- Free PSRAM is checked every second. If it drops below 192 KB, the buffer nobody is showing goes
+  back, and the slideshow fades through black with one buffer until the idle screen is built again.
+- With one buffer, everything works as before (fade to black).
+- The next photo never pushes the photo on the screen out of its buffer. An opened photo message
+  still goes first: it takes the spare buffer and leaves the slideshow photo alone.
+- `/metrics` has a new line, `esp32flight_photo_buffers`: 2 = crossfade, 1 = fade to black.
+
+**PC app with the board's memory (170 s):**
+
+| | One buffer | Two buffers |
+|---|---:|---:|
+| PSRAM free while running | 890 to 950 KB | 586 to 642 KB |
+| Lowest PSRAM free | 806 KB | 469 KB |
+| Largest free block | 830 to 908 KB | 492 to 517 KB |
+| Failed allocations | 0 | 0 |
+
+The cost is about 310 KB of free PSRAM, not the full 375 KB, because the map-tile and logo caches
+shrink to make room. With 1.1 MB less PSRAM (`BOARD_PSRAM_KB=5000`), the second buffer was declined
+and the slideshow ran on one buffer with no failures. The give-back when PSRAM is low was not
+triggered in any test.
+
+Firmware: 2,172,080 bytes, 449 KB free in the app slot. Host tests pass.
