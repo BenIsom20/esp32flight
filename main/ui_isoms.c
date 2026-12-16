@@ -13,10 +13,12 @@
 #include "lvgl_port.h"
 #include "settings.h"
 #include "theme.h"
+#include "trip.h"
 #include "tz.h"
 #include "ui.h"
 #include "ui_settings.h"
 #include "ui_slides.h"
+#include "ui_trip.h"
 
 #define LOGO_PX 90             /* the size of the airline logos */
 
@@ -42,6 +44,10 @@ LV_IMG_DECLARE(img_isoms);
 /* waiting flights, newest first; refreshed by the one-second timer */
 static isoms_flight_t s_wait[24];
 static int      s_wait_n;
+/* the rows on top of the plane list: focus and countdown, then s_wait */
+static isoms_flight_t s_rows[ISOMS_ROWS];
+static int      s_rows_n;
+static uint32_t s_trip_gen;
 static uint32_t s_gen_seen;
 static int      s_rows_minute = -1;
 
@@ -85,7 +91,7 @@ static void plain(lv_obj_t *o)
 }
 
 /* "lands in 9 min", for the list and the banner */
-static void eta_text(const isoms_flight_t *f, char *out, size_t n)
+void ui_isoms_eta_text(const isoms_flight_t *f, char *out, size_t n)
 {
     int left = isoms_seconds_left(f);
     if (f->state == ISOMS_LANDED) {
@@ -94,12 +100,30 @@ static void eta_text(const isoms_flight_t *f, char *out, size_t n)
         snprintf(out, n, "in the air");
     } else if (left < 60) {
         snprintf(out, n, "landing now");
-    } else {
+    } else if (left < 2 * 3600) {
         snprintf(out, n, "lands in %d min", (left + 59) / 60);
+    } else if (left < 2 * 86400) {
+        snprintf(out, n, "lands in %d h %d min", left / 3600, left / 60 % 60);
+    } else {
+        snprintf(out, n, "lands in %d d %d h", left / 86400, left / 3600 % 24);
     }
 }
 
-static void when_text(int64_t t, char *out, size_t n)
+static void rows_build(void)
+{
+    s_rows_n = 0;
+    if (trip_get(TRIP_FOCUS, &s_rows[s_rows_n])) {
+        s_rows_n++;
+    }
+    if (trip_get(TRIP_CD, &s_rows[s_rows_n])) {
+        s_rows_n++;
+    }
+    for (int i = 0; i < s_wait_n && s_rows_n < ISOMS_ROWS; i++) {
+        s_rows[s_rows_n++] = s_wait[i];
+    }
+}
+
+void ui_isoms_when(int64_t t, char *out, size_t n)
 {
     static const char mon[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
     time_t l = (time_t)t + (tz_home_known() ? tz_home_offset() : 0);
@@ -114,7 +138,7 @@ static void when_text(int64_t t, char *out, size_t n)
 
 int ui_isoms_row_count(void)
 {
-    return s_wait_n < ISOMS_ROWS ? s_wait_n : ISOMS_ROWS;
+    return s_rows_n;
 }
 
 static void font_if_changed(lv_obj_t *l, const lv_font_t *font)
@@ -133,18 +157,26 @@ static void color_if_changed(lv_obj_t *l, lv_color_t c)
 
 void ui_isoms_row_fill(int i, lv_obj_t *row)
 {
-    const isoms_flight_t *f = &s_wait[i];
-    char buf[64], eta[32];
+    const isoms_flight_t *f = &s_rows[i];
+    char buf[96], eta[32];
     lv_obj_clear_flag(row, LV_OBJ_FLAG_HIDDEN);
+    bool down = f->state == ISOMS_LANDED, trip = trip_is(f->no);
 
-    snprintf(buf, sizeof(buf), "Isoms %u", (unsigned)f->no);
+    snprintf(buf, sizeof(buf), "Isoms %u", isoms_flight_number(f->no));
     set_text(lv_obj_get_child(row, 0), buf);
     color_if_changed(lv_obj_get_child(row, 0), COL_GOLD);
-    set_text(lv_obj_get_child(row, 1), f->state == ISOMS_LANDED ? "LANDED" : "SEALED");
-    color_if_changed(lv_obj_get_child(row, 1), f->state == ISOMS_LANDED ? COL_GOLD : COL_DIM);
+    set_text(lv_obj_get_child(row, 1), down ? "LANDED" : !trip ? "SEALED" :
+                                        f->no == TRIP_FOCUS ? "FOCUS" : "COUNTDOWN");
+    color_if_changed(lv_obj_get_child(row, 1), down || trip ? COL_GOLD : COL_DIM);
 
-    eta_text(f, eta, sizeof(eta));
-    snprintf(buf, sizeof(buf), "%s  -  %s", f->sender, eta);
+    ui_isoms_eta_text(f, eta, sizeof(eta));
+    const char *to = NULL;
+    double a, b, c, d;
+    if (f->no == TRIP_FOCUS) {
+        trip_ends(f->no, &a, &b, &c, &d, NULL, NULL, NULL, &to);
+    }
+    snprintf(buf, sizeof(buf), "%s%s  -  %s", to ? "to " : "", to ? to : f->sender,
+             down && trip ? "landed" : eta);
     /* the plane rows use an ASCII font, a name may need more */
     font_if_changed(lv_obj_get_child(row, 2), F_14);
     set_text(lv_obj_get_child(row, 2), buf);
@@ -168,7 +200,7 @@ void ui_isoms_row_reset(lv_obj_t *row)
 
 uint32_t ui_isoms_row_no(int i)
 {
-    return i >= 0 && i < s_wait_n ? s_wait[i].no : 0;
+    return i >= 0 && i < s_rows_n ? s_rows[i].no : 0;
 }
 
 /* ---------- a flight as an aircraft ---------- */
@@ -190,12 +222,12 @@ bool ui_isoms_data(uint32_t no, aircraft_t *ac, route_info_t *rt, char *airline,
     if (down) {
         strlcpy(s_eta, "landed", sizeof(s_eta));
     } else {
-        eta_text(&f, s_eta, sizeof(s_eta));
+        ui_isoms_eta_text(&f, s_eta, sizeof(s_eta));
     }
 
     memset(ac, 0, sizeof(*ac));
     snprintf(ac->hex, sizeof(ac->hex), "!%u", (unsigned)no);
-    snprintf(ac->callsign, sizeof(ac->callsign), no < 100 ? "Isoms %u" : "Isoms%u", (unsigned)no);
+    snprintf(ac->callsign, sizeof(ac->callsign), "ISM%u", isoms_flight_number(no));
     strlcpy(ac->reg, "N150MS", sizeof(ac->reg));
     strlcpy(ac->type_icao, "B789", sizeof(ac->type_icao));
     strlcpy(ac->type_desc, "BOEING 787-9", sizeof(ac->type_desc));
@@ -216,14 +248,21 @@ bool ui_isoms_data(uint32_t no, aircraft_t *ac, route_info_t *rt, char *airline,
     memset(rt, 0, sizeof(*rt));
     strlcpy(rt->callsign, ac->callsign, sizeof(rt->callsign));
     strlcpy(rt->airline_icao, ISOMS_LOGO_CODE, sizeof(rt->airline_icao));
-    strlcpy(rt->origin.icao, "ISOM", sizeof(rt->origin.icao));
-    strlcpy(rt->origin.iata, "ISM", sizeof(rt->origin.iata));
-    strlcpy(rt->origin.city, ISOMS_ORIGIN, sizeof(rt->origin.city));
-    strlcpy(rt->destination.icao, "KPVU", sizeof(rt->destination.icao));
-    strlcpy(rt->destination.iata, "PVU", sizeof(rt->destination.iata));
-    strlcpy(rt->destination.city, isoms_home_name(), sizeof(rt->destination.city));
-    rt->valid = isoms_route(&rt->origin.lat, &rt->origin.lon,
-                            &rt->destination.lat, &rt->destination.lon);
+    const char *oi = "ISM", *oc = ISOMS_ORIGIN, *di = "PVU", *dc = isoms_home_name();
+    if (trip_is(no)) {
+        rt->valid = trip_ends(no, &rt->origin.lat, &rt->origin.lon, &rt->destination.lat,
+                              &rt->destination.lon, &oi, &oc, &di, &dc);
+    } else {
+        rt->valid = isoms_route(&rt->origin.lat, &rt->origin.lon,
+                                &rt->destination.lat, &rt->destination.lon);
+    }
+    /* the trip places are known by their IATA code alone */
+    strlcpy(rt->origin.icao, trip_is(no) ? oi : "ISOM", sizeof(rt->origin.icao));
+    strlcpy(rt->origin.iata, oi, sizeof(rt->origin.iata));
+    strlcpy(rt->origin.city, oc, sizeof(rt->origin.city));
+    strlcpy(rt->destination.icao, trip_is(no) ? di : "KPVU", sizeof(rt->destination.icao));
+    strlcpy(rt->destination.iata, di, sizeof(rt->destination.iata));
+    strlcpy(rt->destination.city, dc, sizeof(rt->destination.city));
 
     float trk;
     ac->has_pos = isoms_position(&f, &ac->lat, &ac->lon, &trk);
@@ -238,7 +277,13 @@ bool ui_isoms_data(uint32_t no, aircraft_t *ac, route_info_t *rt, char *airline,
         ac->lon = rt->destination.lon;
         ac->dist_nm = 0;
     }
-    snprintf(airline, n, "From %s", f.sender);
+    if (no == TRIP_FOCUS) {
+        snprintf(airline, n, "Focus session");
+    } else if (no == TRIP_CD) {
+        snprintf(airline, n, "%s", trip_cd_reason());
+    } else {
+        snprintf(airline, n, "From %s", f.sender);
+    }
     return true;
 }
 
@@ -278,9 +323,9 @@ void ui_isoms_draw(lv_obj_t *panel, isoms_place_t place)
         double lat, lon;
         float trk;
         int x, y;
-        bool show = i < s_wait_n && s_wait[i].state == ISOMS_AIR &&
-                    isoms_seconds_left(&s_wait[i]) >= 0 &&
-                    isoms_position(&s_wait[i], &lat, &lon, &trk) && place(lat, lon, &x, &y);
+        bool show = i < s_rows_n && s_rows[i].state == ISOMS_AIR &&
+                    isoms_seconds_left(&s_rows[i]) >= 0 &&
+                    isoms_position(&s_rows[i], &lat, &lon, &trk) && place(lat, lon, &x, &y);
         if (!show) {
             if (img[i] != NULL) {
                 lv_obj_add_flag(img[i], LV_OBJ_FLAG_HIDDEN);
@@ -361,12 +406,17 @@ void ui_isoms_show_message(uint32_t no)
 {
     isoms_flight_t f;
     char *text;
+    if (trip_is(no)) {
+        ov_close();
+        ui_trip_open();
+        return;
+    }
     if (!isoms_open(no) || !isoms_get(no, &f) || (text = isoms_text(no)) == NULL) {
         return;
     }
     char title[48], when[32], sub[80];
-    snprintf(title, sizeof(title), "Isoms Flight %u", (unsigned)no);
-    when_text(f.dep, when, sizeof(when));
+    snprintf(title, sizeof(title), "Isoms Flight %u", isoms_flight_number(no));
+    ui_isoms_when(f.dep, when, sizeof(when));
     snprintf(sub, sizeof(sub), "departed %s", when);
     ov_new(title, sub, true);
 
@@ -406,7 +456,7 @@ void ui_isoms_open_flight(uint32_t no)
     if (!isoms_get(no, &f)) {
         return;
     }
-    if (f.state == ISOMS_OPENED) {
+    if (f.state == ISOMS_OPENED || (trip_is(no) && f.state == ISOMS_LANDED)) {
         ui_isoms_show_message(no);
         return;
     }
@@ -455,7 +505,7 @@ void ui_isoms_open_logbook(void)
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(row, book_row_cb, LV_EVENT_CLICKED, (void *)(uintptr_t)f->no);
         char buf[48];
-        snprintf(buf, sizeof(buf), "Isoms %u", (unsigned)f->no);
+        snprintf(buf, sizeof(buf), "Isoms %u", isoms_flight_number(f->no));
         lv_obj_align(label(row, F_20, waiting ? COL_GOLD : COL_TEXT, buf),
                      LV_ALIGN_LEFT_MID, UISX(14), 0);
         lv_obj_align(label(row, F_20, COL_TEXT, f->sender), LV_ALIGN_LEFT_MID, UISX(170), 0);
@@ -463,7 +513,7 @@ void ui_isoms_open_logbook(void)
             lv_obj_align(label(row, F_16, f->fav ? lv_color_hex(0xff4d6d) : COL_DIM,
                                LV_SYMBOL_IMAGE), LV_ALIGN_LEFT_MID, UISX(385), 0);
         }
-        when_text(f->dep, buf, sizeof(buf));
+        ui_isoms_when(f->dep, buf, sizeof(buf));
         lv_obj_align(label(row, F_16, COL_DIM, buf), LV_ALIGN_LEFT_MID, UISX(420), 0);
         lv_obj_align(label(row, F_16, waiting ? COL_GOLD : COL_DIM,
                            f->state == ISOMS_AIR ? "in the air" :
@@ -507,7 +557,7 @@ static void ban_click_cb(lv_event_t *e)
     ui_isoms_open_flight(no);
 }
 
-static void ban_show(uint32_t no, const char *text, int seconds)
+void ui_isoms_banner(uint32_t no, const char *text, int seconds)
 {
     ban_close();
     s_ban_no = no;
@@ -587,20 +637,22 @@ static void on_change(void)
     if (landed > s_landed_before) {
         if (landed == 1) {
             snprintf(text, sizeof(text), "Flight %u from %s has landed. Tap to open.",
-                     (unsigned)s_wait[land].no, s_wait[land].sender);
+                     isoms_flight_number(s_wait[land].no), s_wait[land].sender);
         } else {
             snprintf(text, sizeof(text), "%d Isoms flights have landed. Tap to open.", landed);
         }
-        ban_show(s_wait[land].no, text, 0);
+        ui_isoms_banner(s_wait[land].no, text, 0);
+        ui_trip_buzz(2, false);
     } else if (s_started && any && newest.no > s_last_no && newest.state == ISOMS_AIR) {
         char eta[32];
-        eta_text(&newest, eta, sizeof(eta));
-        snprintf(text, sizeof(text), "Flight %u from %s has departed, %s.", (unsigned)newest.no,
-                 newest.sender, eta);
+        ui_isoms_eta_text(&newest, eta, sizeof(eta));
+        snprintf(text, sizeof(text), "Flight %u from %s has departed, %s.",
+                 isoms_flight_number(newest.no), newest.sender, eta);
         if (s_ban == NULL || s_ban_left > 0) {
-            ban_show(newest.no, text, 20);
+            ui_isoms_banner(newest.no, text, 20);
         }
-    } else if (landed == 0 && s_ban != NULL && s_ban_left == 0) {
+        ui_trip_buzz(1, false);
+    } else if (landed == 0 && s_ban != NULL && s_ban_left == 0 && !trip_is(s_ban_no)) {
         ban_close();
     }
     if (any) {
@@ -620,8 +672,15 @@ static void second_cb(lv_timer_t *t)
         s_gen_seen = gen;
         on_change();
     }
+    ui_trip_tick();
+    if (changed || trip_generation() != s_trip_gen || (s_rows_n > 0 && s_rows[0].no == TRIP_FOCUS &&
+                                                       time(NULL) % 15 == 0)) {
+        s_trip_gen = trip_generation();
+        rows_build();             /* a landed focus flight leaves after a while */
+        changed = true;
+    }
     int minute = (int)(time(NULL) / 15);   /* the rows count in minutes */
-    if (changed || (s_wait_n > 0 && minute != s_rows_minute)) {
+    if (changed || (s_rows_n > 0 && minute != s_rows_minute)) {
         s_rows_minute = minute;
         ui_list_refresh();
     }
@@ -648,6 +707,7 @@ static void second_cb(lv_timer_t *t)
 void ui_isoms_init(void)
 {
     isoms_init();
+    trip_init();
     isoms_tick();
     lv_timer_create(second_cb, 1000, NULL);
 }

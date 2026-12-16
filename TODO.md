@@ -44,7 +44,7 @@ No crash seen: the last restart was a software restart. The lowest-ever figures 
   - A special birthday flight from Isoms International.
   - Family can send messages ahead of time, sealed until that morning.
   - Keep her birthday date in settings, not in the code, so it stays off GitHub.
-- [ ] **Timer: study flight** (~8 KB)
+- [x] **Timer: study flight** (built 2026-12-16 with the countdown, 13 KB; logbook miles not done)
   - A 25 or 50 minute focus session shown as a flight from Orem. Landing means take a break.
   - Finished sessions add to her logbook miles.
 - [ ] **Calendar** (~15-25 KB)
@@ -56,18 +56,18 @@ No crash seen: the last restart was a software restart. The lowest-ever figures 
     The device replies with what it added, so she can catch mistakes.
   - Alternative: record on the device and use an online transcription service. Much more work,
     usually billed, needs another key.
-- [ ] **Buzzer when a message arrives** (~1 KB)
+- [x] **Buzzer when a message arrives** (built 2026-12-16)
   - Silent at night.
   - [ ] Test on the real board that the buzzer works. The speaker and mic may need the two
     small switches on the board set, and a speaker plugged in.
-- [ ] ** Random Flight number instead of integer counting
+- [x] Random flight number instead of integer counting (built 2026-12-16)
 - [ ] **Bug in the bot of sending sends to two different hubs instead of just cady's
 - [ ] custom plane for each person
 - [ ] get parents set up in telegram
 - [ ] isom plane on the radar
 ## Other ideas
 
-- [ ] Countdown "boarding pass" to breaks and exams; family could set one through the bot (~5 KB)
+- [x] Countdown "boarding pass" to breaks and exams (built 2026-12-16, set on the device; not through the bot yet)
 - [ ] Medical helicopter badge and colour (~2 KB); confirm Utah callsigns and tail numbers first
 - [ ] Aircraft passport: a stamp for each new plane type seen (~8 KB)
 - [ ] Quick replies: tap a heart or "love you" after opening a message (~3 KB)

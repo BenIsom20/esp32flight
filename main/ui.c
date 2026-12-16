@@ -37,6 +37,8 @@
 #include "ui_isoms.h"
 #include "ui_slides.h"
 #include "isoms.h"
+#include "trip.h"
+#include "ui_trip.h"
 #include "ui_map.h"
 #include "ui_settings.h"
 
@@ -849,7 +851,7 @@ static void isoms_msg_cb(lv_event_t *e)
     if (s_selected != ISOMS_SLOT || !isoms_get(s_isoms_no, &f)) {
         return;
     }
-    if (f.state == ISOMS_AIR) {
+    if (f.state == ISOMS_AIR && !trip_is(s_isoms_no)) {
         ui_toast("Sealed until landing");
     } else {
         ui_isoms_show_message(s_isoms_no);
@@ -1220,14 +1222,15 @@ static void build_header(lv_obj_t *scr)
 
     s_status_label = make_label(hdr, UIFONT(&font_pl_14, &font_pl_8), COL_DIM);
     bool isoms = ui_isoms_in_use();   /* its button takes room from the status text */
-    lv_obj_set_width(s_status_label, UISX(isoms ? 180 : 230));
+    lv_obj_set_width(s_status_label, UISX(isoms ? 130 : 180));
     lv_label_set_long_mode(s_status_label, LV_LABEL_LONG_DOT);
     lv_obj_set_style_text_align(s_status_label, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(s_status_label, LV_ALIGN_RIGHT_MID, -UISX(isoms ? 172 : 122), 0);
+    lv_obj_align(s_status_label, LV_ALIGN_RIGHT_MID, -UISX(isoms ? 224 : 172), 0);
     lv_label_set_text(s_status_label, "...");
     if (isoms) {
         ui_isoms_button(hdr, -UISX(114));
     }
+    ui_trip_button(hdr, -UISX(isoms ? 166 : 114));
 
     lv_obj_t *gear = lv_btn_create(hdr);
     lv_obj_set_size(gear, UISX(46), UISY(36));
@@ -4592,6 +4595,29 @@ static void wake_timer_cb(lv_timer_t *t)
     wake_display_eval(false);
 }
 
+bool ui_is_night(void)
+{
+    const settings_t *cfg = settings_get();
+    time_t now = time(NULL);
+    if (!cfg->night_enabled || now <= 1600000000) {
+        return false;
+    }
+    time_t l = now + (tz_home_known() ? tz_home_offset() : 0);
+    struct tm tm;
+    gmtime_r(&l, &tm);
+    int m = tm.tm_hour * 60 + tm.tm_min;
+    int a = cfg->night_start_min, b = cfg->night_end_min;
+    if (cfg->night_auto && s_home_ok) {
+        int rise, set;
+        if (geo_sun_times(s_home_lat, s_home_lon, (long long)now,
+                          tz_home_known() ? tz_home_offset() : 0, &rise, &set)) {
+            a = set;    /* dark from sunset... */
+            b = rise;   /* ...to sunrise */
+        }
+    }
+    return a <= b ? (m >= a && m < b) : (m >= a || m < b);
+}
+
 /* idle watcher: screensaver + night backlight */
 static void idle_timer_cb(lv_timer_t *t)
 {
@@ -4630,23 +4656,8 @@ static void idle_timer_cb(lv_timer_t *t)
     }
 
     if (cfg->night_enabled) {
-        time_t now = time(NULL);
-        if (now > 1600000000) {
-            time_t l = now + (tz_home_known() ? tz_home_offset() : 0);
-            struct tm tm;
-            gmtime_r(&l, &tm);
-            int m = tm.tm_hour * 60 + tm.tm_min;
-            int a = cfg->night_start_min, b = cfg->night_end_min;
-            if (cfg->night_auto && s_home_ok) {
-                int rise, set;
-                if (geo_sun_times(s_home_lat, s_home_lon, (long long)now,
-                                  tz_home_known() ? tz_home_offset() : 0,
-                                  &rise, &set)) {
-                    a = set;    /* dark from sunset... */
-                    b = rise;   /* ...to sunrise */
-                }
-            }
-            bool night = a <= b ? (m >= a && m < b) : (m >= a || m < b);
+        if (time(NULL) > 1600000000) {
+            bool night = ui_is_night();
             if (night && !s_bl_off && s_amb != NULL &&
                 idle_ms > (uint32_t)(cfg->ambient_idle_min + 5) * 60000U) {
                 waveshare_rgb_lcd_bl_off();
@@ -5802,9 +5813,10 @@ static void render_detail(void)
 
     /* a message flight has no photo but a button for its message */
     if (s_selected == ISOMS_SLOT) {
-        bool down = ac->on_ground;
+        bool trip = trip_is(s_isoms_no), down = ac->on_ground || trip;
         lv_obj_t *l = lv_obj_get_child(s_btn_isoms, 0);
-        lv_label_set_text(l, down ? LV_SYMBOL_ENVELOPE "  Open message"
+        lv_label_set_text(l, trip ? LV_SYMBOL_BELL "  Timers" :
+                             down ? LV_SYMBOL_ENVELOPE "  Open message"
                                   : LV_SYMBOL_ENVELOPE "  Sealed");
         lv_obj_set_style_text_color(l, down ? lv_color_hex(0x2a1d00) : COL_DIM, 0);
         lv_obj_set_style_bg_color(s_btn_isoms, down ? lv_color_hex(0xffd166) : COL_ROW, 0);

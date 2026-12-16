@@ -29,6 +29,7 @@ bool ui_input_action(const char *action); /* #13 actions; call under LVGL lock *
 void ui_ambient_dismiss(void);   /* close the screensaver if up; under the LVGL lock */
 void ui_selected_hex(char *out, size_t n);
 bool ui_screen_dark(void);
+bool ui_is_night(void);          /* inside the night hours, when they are on */
 
 /* One-line status in the header (Wi-Fi / location / errors). */
 void ui_set_status(const char *text);

@@ -17,6 +17,7 @@
 #include "geo_math.h"
 #include "settings.h"
 #include "tilemap.h"
+#include "trip.h"
 
 static const char *TAG = "isoms";
 
@@ -539,6 +540,9 @@ int isoms_list(isoms_flight_t *out, int max, bool waiting)
 
 bool isoms_get(uint32_t no, isoms_flight_t *out)
 {
+    if (trip_is(no)) {
+        return trip_get(no, out);
+    }
     if (s_e == NULL) {
         return false;
     }
@@ -751,7 +755,8 @@ bool isoms_route(double *olat, double *olon, double *dlat, double *dlon)
 bool isoms_position(const isoms_flight_t *f, double *lat, double *lon, float *track)
 {
     double ola, olo, dla, dlo;
-    if (!isoms_route(&ola, &olo, &dla, &dlo)) {
+    if (trip_is(f->no) ? !trip_ends(f->no, &ola, &olo, &dla, &dlo, NULL, NULL, NULL, NULL)
+                       : !isoms_route(&ola, &olo, &dla, &dlo)) {
         return false;
     }
     double p = isoms_progress(f);
@@ -762,6 +767,12 @@ bool isoms_position(const isoms_flight_t *f, double *lat, double *lon, float *tr
     geo_gc_point(ola, olo, dla, dlo, a + 0.01, &la2, &lo2);
     *track = (float)geo_bearing_deg(la1, lo1, la2, lo2);
     return true;
+}
+
+unsigned isoms_flight_number(uint32_t no)
+{
+    /* 7919 shares no factor with 9900: the first 9900 flights all differ */
+    return trip_is(no) ? trip_number(no) : 100u + (no * 7919u + 4241u) % 9900u;
 }
 
 /* ---------- replies to the senders ---------- */

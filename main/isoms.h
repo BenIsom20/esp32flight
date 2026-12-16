@@ -33,7 +33,7 @@
 typedef enum { ISOMS_AIR, ISOMS_LANDED, ISOMS_OPENED } isoms_state_t;
 
 typedef struct {
-    uint32_t      no;               /* flight number, counts up for ever */
+    uint32_t      no;               /* counts up for ever; shown as isoms_flight_number() */
     int64_t       dep;              /* departure, UTC epoch */
     int32_t       dur_s;
     isoms_state_t state;
@@ -66,6 +66,9 @@ float isoms_progress(const isoms_flight_t *f);
 bool  isoms_route(double *olat, double *olon, double *dlat, double *dlon);
 /* Position and heading right now; false while home is unknown. */
 bool  isoms_position(const isoms_flight_t *f, double *lat, double *lon, float *track);
+
+/* The number she sees: scrambled, so it looks like a real flight number */
+unsigned isoms_flight_number(uint32_t no);
 
 /* The message as a fresh heap copy (free() it), NULL while it is sealed. */
 char *isoms_text(uint32_t no);

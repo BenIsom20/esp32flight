@@ -442,10 +442,10 @@ static bool send_reply(const isoms_reply_t *r)
         strlcpy(msg, ISOMS_OWNER " opened your message.", sizeof(msg));
     } else if (left == 0) {
         snprintf(msg, sizeof(msg), "Isoms Flight %u has landed and waits for " ISOMS_OWNER ".",
-                 (unsigned)r->f.no);
+                 isoms_flight_number(r->f.no));
     } else {
         snprintf(msg, sizeof(msg), "Isoms Flight %u has departed. Lands in %d min.",
-                 (unsigned)r->f.no, ((left < 0 ? (int)r->f.dur_s : left) + 59) / 60);
+                 isoms_flight_number(r->f.no), ((left < 0 ? (int)r->f.dur_s : left) + 59) / 60);
     }
     return send_text(r->chat_id, r->msg_id, msg);
 }

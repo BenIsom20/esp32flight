@@ -738,6 +738,13 @@ esp_err_t waveshare_rgb_lcd_bl_pct(int pct)
     return ESP_ERR_NOT_SUPPORTED;
 }
 
+/* CrowPanel Advance V1.3 and newer: the STC8 drives the buzzer, 246 on and
+ * 247 off (Elecrow's readme for the board). */
+esp_err_t waveshare_rgb_lcd_buzz(bool on)
+{
+    return s_board->has_stc8 ? stc8_write(on ? 246 : 247) : ESP_ERR_NOT_SUPPORTED;
+}
+
 esp_err_t waveshare_rgb_lcd_bl_off(void)
 {
     if (s_board->has_stc8) {

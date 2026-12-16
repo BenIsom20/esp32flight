@@ -94,6 +94,8 @@ esp_err_t waveshare_rgb_lcd_bl_on(void)
     return ledc_update_duty(LEDC_LOW_SPEED_MODE, JC10_LEDC_CH);
 }
 
+esp_err_t waveshare_rgb_lcd_buzz(bool on) { (void)on; return ESP_ERR_NOT_SUPPORTED; }
+
 esp_err_t waveshare_rgb_lcd_bl_off(void)
 {
     ledc_set_duty(LEDC_LOW_SPEED_MODE, JC10_LEDC_CH, 0);

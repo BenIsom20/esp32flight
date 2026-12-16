@@ -19,6 +19,8 @@ idf_component_register(
         "isoms.c"
         "telegram.c"
         "ui_isoms.c"
+        "trip.c"
+        "ui_trip.c"
         "img_isoms.c"
         "http_util.c"
         "wifi_mgr.c"
