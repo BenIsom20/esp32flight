@@ -14,6 +14,7 @@ assets/flags/*.png
 
 # apkflight (Android/desktop port) build artifacts and fetched deps
 apkflight/apkflight
+apkflight/apkflight-board
 apkflight/*.bmp
 apkflight/third_party/
 apkflight/android/.gradle/

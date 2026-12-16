@@ -37,10 +37,20 @@ PLAT_SRC := $(wildcard platform/*.c) vendor/cJSON.c
 apkflight: $(LVGL_SRC) $(CORE_SRC) $(PLAT_SRC) lv_conf.h
 	$(CC) $(CFLAGS) $(LVGL_SRC) $(CORE_SRC) $(PLAT_SRC) -o $@ $(LDLIBS)
 
-clean:
-	rm -f apkflight apkflight-shot.bmp
+# The same app with the board's PSRAM: a 6 MB arena that runs out where the
+# CrowPanel would (platform/board_heap.c). Its own binary, so no clean needed.
+BOARD_FLAGS := -DBOARD_HEAP -g \
+               -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free
 
-.PHONY: clean
+board: apkflight-board
+
+apkflight-board: $(LVGL_SRC) $(CORE_SRC) $(PLAT_SRC) lv_conf.h shim/esp_heap_caps.h
+	$(CC) $(CFLAGS) $(BOARD_FLAGS) $(LVGL_SRC) $(CORE_SRC) $(PLAT_SRC) -o $@ $(LDLIBS)
+
+clean:
+	rm -f apkflight apkflight-board apkflight-shot.bmp
+
+.PHONY: clean board
 
 # Stage the device /assets content + CA bundle into the APK assets dir
 android-assets:

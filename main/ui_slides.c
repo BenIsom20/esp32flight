@@ -20,7 +20,7 @@ static const char *TAG = "slides";
 #define STEP_MS      100
 #define DWELL_MS     10000            /* each photo stays this long */
 #define EMPTY_MS     (30 * 1000)      /* nothing to show: look again */
-#define PSRAM_SPARE  (768 * 1024)     /* left for map tiles and downloads */
+#define FADE_MS      600              /* to black and back */
 
 #define F_20 UIFONT(&font_pl_20, &font_pl_12)
 #define F_16 UIFONT(&font_pl_16, &font_pl_10)
@@ -35,26 +35,57 @@ typedef struct {
     int           w, h;
     load_t        state;
     lv_img_dsc_t  dsc;
-    uint8_t      *px;
 } view_t;
 
 static view_t s_show, s_page;         /* slideshow, opened message */
 static bool   s_job_queued;
 
-static void step_cb(lv_timer_t *t);
+/* One picture buffer for both places, taken once and then kept: later, with
+ * the memory in pieces, a block this big may no longer be found. The place
+ * whose picture is in it owns it; the opened message goes first. */
+static uint16_t *s_buf;
+static size_t    s_buf_size;
+static view_t   *s_owner;
 
-static void view_free(view_t *v)
+static void show_loaded(void);
+
+/* the biggest picture there is: half the screen, the slideshow's place */
+static size_t buf_default(void)
+{
+    return (size_t)(LV_HOR_RES / 2) * LV_VER_RES * 2;
+}
+
+/* LVGL lock held. The picture goes, the buffer stays. */
+static void view_hide(view_t *v)
 {
     if (v->img != NULL) {
         lv_obj_add_flag(v->img, LV_OBJ_FLAG_HIDDEN);
     }
-    lv_img_cache_invalidate_src(&v->dsc);   /* the app builds have an image cache */
-    free(v->px);
-    v->px = NULL;
+    if (s_owner == v) {
+        lv_img_cache_invalidate_src(&v->dsc);   /* the app builds have an image cache */
+        s_owner = NULL;
+    }
 }
 
-/* Size on the screen: the whole picture, fitted into the box. Its memory is
- * width x height x 2, so filling a box and cutting off the rest costs too much. */
+/* LVGL lock held */
+static void buf_reserve(size_t size)
+{
+    if (s_buf != NULL && s_buf_size >= size) {
+        return;
+    }
+    if (s_owner != NULL) {
+        view_hide(s_owner);
+    }
+    free(s_buf);
+    s_buf_size = size > buf_default() ? size : buf_default();
+    s_buf = heap_caps_malloc(s_buf_size, MALLOC_CAP_SPIRAM);
+    if (s_buf == NULL) {
+        ESP_LOGW(TAG, "no %u bytes for photos", (unsigned)s_buf_size);
+        s_buf_size = 0;
+    }
+}
+
+/* Size on the screen: the whole picture, fitted into the box. */
 static void view_size(const view_t *v, int iw, int ih, int *tw, int *th)
 {
     float k = fminf((float)v->w / iw, (float)v->h / ih);
@@ -68,47 +99,46 @@ static void load_view(view_t *v)
 {
     lvgl_port_lock(-1);
     view_t want = *v;
+    bool later = v == &s_show && s_page.img != NULL;   /* the opened message goes first */
     lvgl_port_unlock();
-    if (want.img == NULL || want.state != LOAD_WAIT) {
+    if (want.img == NULL || want.state != LOAD_WAIT || later) {
         return;
     }
     int64_t t0 = esp_timer_get_time();
-    size_t len;
     int iw, ih, tw = 0, th = 0;
-    uint16_t *px = NULL;
-    uint8_t *jpg = isoms_photo_read(want.no, &len);
-    if (jpg != NULL && jpeg_size(jpg, len, &iw, &ih)) {
+    bool ok = false;
+    FILE *f = isoms_photo_open(want.no);
+    if (f != NULL && jpeg_size_file(f, &iw, &ih)) {
         view_size(&want, iw, ih, &tw, &th);
-        if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < (size_t)tw * th * 2 ||
-            heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < (size_t)tw * th * 2 + PSRAM_SPARE) {
-            /* not both at once: the old picture goes before the new one comes */
-            lvgl_port_lock(-1);
-            view_free(v);
-            lvgl_port_unlock();
+        lvgl_port_lock(-1);
+        buf_reserve((size_t)tw * th * 2);
+        if (s_owner != NULL) {
+            view_hide(s_owner);       /* nothing may show the buffer while it is written */
         }
-        px = jpeg_decode_scaled(jpg, len, tw, th);
+        uint16_t *buf = s_buf;
+        lvgl_port_unlock();
+        ok = buf != NULL && jpeg_decode_file(f, tw, th, buf);
     }
-    free(jpg);
-    if (px == NULL) {
+    isoms_photo_close(f);
+    if (!ok) {
         ESP_LOGW(TAG, "PSRAM free %u, largest block %u",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
     }
-    ESP_LOGI(TAG, "photo %u: %s, %dx%d, %d ms", (unsigned)want.no, px ? "ok" : "FAILED", tw, th,
+    ESP_LOGI(TAG, "photo %u: %s, %dx%d, %d ms", (unsigned)want.no, ok ? "ok" : "FAILED", tw, th,
              (int)((esp_timer_get_time() - t0) / 1000));
 
     lvgl_port_lock(-1);
     if (v->img != NULL && v->state == LOAD_WAIT && v->no == want.no) {
-        if (px != NULL) {
-            view_free(v);
-            v->px = (uint8_t *)px;
-            px = NULL;
+        if (ok) {
+            s_owner = v;
             v->dsc.header.always_zero = 0;
             v->dsc.header.cf = LV_IMG_CF_TRUE_COLOR;
             v->dsc.header.w = tw;
             v->dsc.header.h = th;
-            v->dsc.data = v->px;
+            v->dsc.data = (const uint8_t *)s_buf;
             v->dsc.data_size = (uint32_t)tw * th * 2;
+            lv_img_cache_invalidate_src(&v->dsc);
             lv_img_set_src(v->img, &v->dsc);
             lv_obj_set_pos(v->img, (v->w - tw) / 2, (v->h - th) / 2);
             lv_obj_clear_flag(v->img, LV_OBJ_FLAG_HIDDEN);
@@ -117,11 +147,10 @@ static void load_view(view_t *v)
             v->state = LOAD_FAILED;
         }
         if (v == &s_show) {
-            step_cb(NULL);            /* photo and words change together */
+            show_loaded();            /* photo and words come together */
         }
     }
     lvgl_port_unlock();
-    free(px);
 }
 
 static void load_job(void)
@@ -151,9 +180,9 @@ static void view_gone_cb(lv_event_t *e)
 {
     view_t *v = lv_event_get_user_data(e);
     if (v->img == lv_event_get_target(e)) {
+        view_hide(v);
         v->img = NULL;
         v->state = LOAD_NONE;
-        view_free(v);
     }
 }
 
@@ -169,8 +198,7 @@ static lv_obj_t *view_new(view_t *v, lv_obj_t *parent, int x, int y, int w, int 
     lv_obj_set_style_radius(box, 0, 0);
     lv_obj_set_style_pad_all(box, 0, 0);
     lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
-    v->img = NULL;
-    view_free(v);
+    view_hide(v);                     /* an old place still on its way out */
     memset(v, 0, sizeof(*v));
     v->w = w;
     v->h = h;
@@ -278,10 +306,20 @@ void ui_slides_photo(lv_obj_t *parent, uint32_t no, int x, int y, int w, int h)
 
 /* ---------- slideshow ---------- */
 
+/* Photo after photo, each fading in from black and back out to it. There is
+ * one picture buffer, so the next photo is decoded while the pane is black. */
+typedef enum {
+    SH_OFF,        /* pane hidden until s_resume_ms */
+    SH_SHOW,       /* a photo on the screen since s_since_ms */
+    SH_FADE_OUT,
+    SH_LOAD,       /* black: the next one is being decoded */
+    SH_FADE_IN,
+} phase_t;
+
 static lv_obj_t   *s_pane, *s_text, *s_from, *s_heart;
 static lv_timer_t *s_timer;
 static void      (*s_changed)(void);
-static bool        s_loading;         /* the next photo is on its way */
+static phase_t     s_phase;
 static uint32_t    s_cur;             /* shown or asked for last, 0 = start of a round */
 static uint32_t    s_seen;            /* the one on the screen */
 static int         s_round_n;         /* shown in this round */
@@ -312,8 +350,9 @@ static void pane_show(bool show)
         lv_obj_clear_flag(s_pane, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_pane, LV_OBJ_FLAG_HIDDEN);
-        view_free(&s_show);
+        view_hide(&s_show);
         s_seen = 0;
+        s_phase = SH_OFF;
     }
     s_changed();
 }
@@ -329,6 +368,39 @@ static void words_show(bool show)
             lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
         }
     }
+}
+
+/* everything in the pane at once: photo, strip, words and heart */
+static void fade_cb(void *pane, int32_t v)
+{
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(pane); i++) {
+        lv_obj_set_style_opa(lv_obj_get_child(pane, i), (lv_opa_t)v, 0);
+    }
+}
+
+static void next_photo(void);
+
+static void fade_done(lv_anim_t *a)
+{
+    (void)a;
+    if (s_phase == SH_FADE_OUT) {
+        next_photo();
+    } else if (s_phase == SH_FADE_IN) {
+        s_phase = SH_SHOW;
+        s_since_ms = now_ms();
+    }
+}
+
+static void fade(bool in)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_pane);      /* goes with the pane when it is deleted */
+    lv_anim_set_exec_cb(&a, fade_cb);
+    lv_anim_set_values(&a, in ? LV_OPA_TRANSP : LV_OPA_COVER, in ? LV_OPA_COVER : LV_OPA_TRANSP);
+    lv_anim_set_time(&a, FADE_MS);
+    lv_anim_set_ready_cb(&a, fade_done);
+    lv_anim_start(&a);
 }
 
 static void present(const isoms_flight_t *f)
@@ -354,29 +426,30 @@ static void present(const isoms_flight_t *f)
     int top = y - bh - UISY(14);
     lv_obj_set_pos(strip, 0, top);
     lv_obj_set_size(strip, w, h - top);
+    fade_cb(s_pane, LV_OPA_TRANSP);
     words_show(true);
     heart_set(s_heart, f);
     s_seen = f->no;
-    s_since_ms = now_ms();
     s_round_n++;
     pane_show(true);
+    s_phase = SH_FADE_IN;
+    fade(true);
 }
 
+/* The pane is black (or hidden): on to the next photo */
 static void next_photo(void)
 {
     isoms_flight_t f;
-    s_loading = false;
     if (isoms_photo_next(s_cur, &f)) {
         s_cur = f.no;
-        if (f.no == s_seen && s_show.px != NULL) {
-            present(&f);              /* the only one there is */
+        if (f.no == s_seen && s_owner == &s_show) {
+            present(&f);              /* still in the buffer */
             return;
         }
-        s_loading = true;
-        /* cut to black: the old photo goes before the next one is decoded */
-        view_free(&s_show);
+        view_hide(&s_show);
         words_show(false);
         s_seen = 0;
+        s_phase = SH_LOAD;
         view_want(&s_show, f.no);
         return;
     }
@@ -385,39 +458,69 @@ static void next_photo(void)
     s_cur = 0;
     s_round_n = 0;
     if (any) {
-        return;                       /* the next step begins again */
+        next_photo();                 /* the next round begins */
+        return;
     }
     pane_show(false);
     s_resume_ms = now_ms() + EMPTY_MS;
 }
 
+/* LVGL lock held: the decode of the next photo has ended */
+static void show_loaded(void)
+{
+    isoms_flight_t f;
+    if (s_phase != SH_LOAD || s_show.state == LOAD_WAIT) {
+        return;
+    }
+    if (s_show.state == LOAD_READY && isoms_get(s_cur, &f)) {
+        present(&f);
+    } else {
+        next_photo();                 /* that one failed: the one after it */
+    }
+}
+
+/* The one that would come next is the one on the screen: nothing to change */
+static bool only_one(void)
+{
+    isoms_flight_t f;
+    bool any = isoms_photo_next(s_cur, &f) || isoms_photo_next(0, &f);
+    return any && f.no == s_seen;
+}
+
 static void step_cb(lv_timer_t *t)
 {
     (void)t;
-    if (ui_screen_dark()) {
-        return;
+    if (ui_screen_dark() || s_page.img != NULL) {
+        return;                       /* an opened message has the picture buffer */
     }
     int64_t now = now_ms();
-    if (s_loading) {
-        isoms_flight_t f;
-        if (s_show.state == LOAD_WAIT) {
-            queue_job();              /* in case the queue was full */
-        } else if (s_show.state == LOAD_READY && isoms_get(s_cur, &f)) {
-            s_loading = false;
-            present(&f);
-        } else {
-            next_photo();
-        }
-        return;
-    }
-    if (!pane_visible()) {
+    switch (s_phase) {
+    case SH_OFF:
         if (now >= s_resume_ms) {
             next_photo();
         }
-        return;
-    }
-    if (now - s_since_ms >= DWELL_MS) {
-        next_photo();
+        break;
+    case SH_LOAD:
+        if (s_show.state == LOAD_WAIT) {
+            queue_job();              /* in case the queue was full or a message was open */
+        } else {
+            show_loaded();
+        }
+        break;
+    case SH_SHOW:
+        if (s_owner != &s_show) {
+            next_photo();             /* a message took the buffer meanwhile */
+        } else if (now - s_since_ms >= DWELL_MS) {
+            if (only_one()) {
+                s_since_ms = now;
+            } else {
+                s_phase = SH_FADE_OUT;
+                fade(false);
+            }
+        }
+        break;
+    default:
+        break;                        /* fading */
     }
 }
 
@@ -427,6 +530,7 @@ static void pane_gone_cb(lv_event_t *e)
     lv_timer_del(s_timer);
     s_timer = NULL;
     s_pane = NULL;
+    s_phase = SH_OFF;
 }
 
 static lv_obj_t *pane_label(const lv_font_t *font, uint32_t color)
@@ -444,10 +548,11 @@ void ui_slides_start(lv_obj_t *parent, idle_mode_t mode, void (*changed)(void))
         return;
     }
     s_changed = changed;
-    s_loading = false;
+    s_phase = SH_OFF;
     s_cur = s_seen = 0;
     s_round_n = 0;
     s_resume_ms = now_ms();
+    buf_reserve(buf_default());       /* early, while big blocks are still there */
 
     s_pane = view_new(&s_show, parent, 0, 0, LV_HOR_RES / 2, LV_VER_RES);
     lv_obj_add_flag(s_pane, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_EVENT_BUBBLE);

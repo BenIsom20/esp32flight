@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 /* The Isoms airline: every family message is a flight that carries it to
  * the owner's home. The flights live in their own list and never enter the
@@ -74,9 +75,11 @@ bool  isoms_open(uint32_t no);
 /* The photos of opened flights, newest first: the next one before flight
  * "before", 0 to begin. False at the end. */
 bool  isoms_photo_next(uint32_t before, isoms_flight_t *out);
-/* The JPEG as a fresh heap copy, NULL while it is sealed. Reads flash: from a
- * worker, not from the LVGL task. */
-uint8_t *isoms_photo_read(uint32_t no, size_t *len);
+/* The JPEG file, to be read a little at a time; NULL while it is sealed.
+ * Reads flash: from a worker, not from the LVGL task. Close it soon with
+ * isoms_photo_close(): no photo can be added or removed while it is open. */
+FILE *isoms_photo_open(uint32_t no);
+void  isoms_photo_close(FILE *f);
 /* Keep it when room is made. False when there are too many favourites. */
 bool  isoms_photo_fav(uint32_t no, bool on);
 /* Flash the photos may still take: other caches have to leave it free. */
@@ -85,10 +88,13 @@ size_t isoms_photo_room(void);
 /* ---- for telegram.c; these write flash, so not from a PSRAM stack ---- */
 
 typedef enum { ISOMS_ADDED, ISOMS_DUPLICATE, ISOMS_FAILED } isoms_add_t;
-/* Stored in flash before it returns ISOMS_ADDED. */
+/* Where telegram.c downloads a photo, straight to flash: the whole JPEG is
+ * never in RAM. isoms_add() moves it to its flight. */
+#define ISOMS_PHOTO_NEW "/assets/phnew.tmp"
+/* Stored in flash before it returns ISOMS_ADDED. jpg_len 0: no photo, else
+ * ISOMS_PHOTO_NEW holds the JPEG. */
 isoms_add_t isoms_add(const char *sender, const char *text, int64_t dep, int32_t dur_s,
-                      int64_t update_id, int64_t chat_id, int64_t msg_id,
-                      const uint8_t *jpg, size_t jpg_len);   /* NULL, 0: no photo */
+                      int64_t update_id, int64_t chat_id, int64_t msg_id, size_t jpg_len);
 void isoms_save(void);             /* write what changed since the last save */
 
 typedef struct {

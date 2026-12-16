@@ -230,26 +230,20 @@ static bool photo_make_room(size_t need)
     }
 }
 
-static bool photo_write(uint32_t no, const uint8_t *jpg, size_t len)
+/* The downloaded photo becomes the flight's own file */
+static bool photo_move(uint32_t no)
 {
     char path[32];
     snprintf(path, sizeof(path), PHOTO_PATH, (unsigned)no);
-    FILE *f = fopen(path, "wb");
-    if (f == NULL) {
-        return false;
-    }
-    bool ok = fwrite(jpg, 1, len, f) == len;
-    ok = fclose(f) == 0 && ok;
-    if (!ok) {
-        unlink(path);
-    }
-    return ok;
+    unlink(path);
+    return rename(ISOMS_PHOTO_NEW, path) == 0;
 }
 
 /* After a power cut: files without a flight go, flights whose file is gone
  * lose their photo. Once at boot. */
 static void photo_sweep(void)
 {
+    unlink(ISOMS_PHOTO_NEW);   /* a download cut short */
     DIR *d = opendir("/assets");
     if (d == NULL) {
         return;
@@ -441,8 +435,7 @@ void isoms_save(void)
 }
 
 isoms_add_t isoms_add(const char *sender, const char *text, int64_t dep, int32_t dur_s,
-                      int64_t update_id, int64_t chat_id, int64_t msg_id,
-                      const uint8_t *jpg, size_t jpg_len)
+                      int64_t update_id, int64_t chat_id, int64_t msg_id, size_t jpg_len)
 {
     if (s_e == NULL || strlen(text) >= TEXT_MAX || jpg_len > ISOMS_PHOTO_MAX) {
         return ISOMS_FAILED;
@@ -465,7 +458,7 @@ isoms_add_t isoms_add(const char *sender, const char *text, int64_t dep, int32_t
     size_t live;
     bool ok = jpg_len == 0 || photo_make_room(jpg_len);
     ok = save_states(&live) && ok;
-    ok = ok && (jpg_len == 0 || photo_write(r.no, jpg, jpg_len));
+    ok = ok && (jpg_len == 0 || photo_move(r.no));
     if (ok && make_room() && append_rec(REC_FLIGHT, &r, sizeof(r), text, strlen(text) + 1)) {
         if (push_entry(&r, text)) {
             ESP_LOGI(TAG, "flight %u departed", (unsigned)r.no);
@@ -614,33 +607,34 @@ bool isoms_photo_next(uint32_t before, isoms_flight_t *out)
     return hit;
 }
 
-uint8_t *isoms_photo_read(uint32_t no, size_t *len)
+FILE *isoms_photo_open(uint32_t no)
 {
     if (s_e == NULL) {
         return NULL;
     }
-    uint8_t *buf = NULL;
     xSemaphoreTake(s_file, portMAX_DELAY);   /* it must not be deleted meanwhile */
     lock();
     const entry_t *e = find(no);
-    size_t n = e != NULL && has_photo(&e->r) && (e->r.flags & F_LANDED) ? e->r.photo : 0;
+    bool there = e != NULL && has_photo(&e->r) && (e->r.flags & F_LANDED);
     unlock();
-    if (n > 0 && n <= ISOMS_PHOTO_MAX) {
+    FILE *f = NULL;
+    if (there) {
         char path[32];
         snprintf(path, sizeof(path), PHOTO_PATH, (unsigned)no);
-        FILE *f = fopen(path, "rb");
-        buf = f != NULL ? heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
-        if (buf != NULL && fread(buf, 1, n, f) != n) {
-            free(buf);
-            buf = NULL;
-        }
-        if (f != NULL) {
-            fclose(f);
-        }
+        f = fopen(path, "rb");
     }
-    xSemaphoreGive(s_file);
-    *len = buf != NULL ? n : 0;
-    return buf;
+    if (f == NULL) {
+        xSemaphoreGive(s_file);
+    }
+    return f;
+}
+
+void isoms_photo_close(FILE *f)
+{
+    if (f != NULL) {
+        fclose(f);
+        xSemaphoreGive(s_file);
+    }
 }
 
 bool isoms_photo_fav(uint32_t no, bool on)

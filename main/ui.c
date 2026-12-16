@@ -3736,7 +3736,7 @@ static void amb_tiles_job(void)
     s_amb_busy = false;
 }
 
-/* Bundled 800x400 world.png zoomed to fill the ambient screen (1.0 on the
+/* The 800x400 world projection zoomed to fill the ambient screen (1.0 on the
    800x480 boards, which keeps the historical layout pixel-identical). */
 static float amb_world_scale(void)
 {

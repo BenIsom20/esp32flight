@@ -46,9 +46,13 @@ LV_IMG_DECLARE(img_drone);
 #define MAP_W      LV_HOR_RES
 #define MAP_H      (LV_VER_RES - UISY(80))
 #define MAP_Y      UISY(56)
-/* Bundled world.png fallback keeps its native size, centered */
+/* Until the tiles are there the small bundled world map (490x245) stands in,
+ * stretched to the 800x400 the big world.png had: that one took 625 KB of
+ * PSRAM for good, and 2 MB at once to decode at boot. */
 #define WORLD_W    800
 #define WORLD_H    400
+#define SMALL_W    490
+#define SMALL_H    245
 #define PATH_PTS   33
 
 static lv_obj_t *s_overlay;
@@ -56,8 +60,8 @@ static lv_point_t s_path[PATH_PTS];
 static lv_point_t s_trail_pts[TRAIL_LEN];
 static int16_t    s_trail_alt[TRAIL_LEN];
 static trail_gfx_t s_trail_gfx;
-static lv_img_dsc_t s_map_dsc, s_map_small_dsc;
-static uint8_t *s_map_data, *s_map_small_data;
+static lv_img_dsc_t s_map_small_dsc;
+static uint8_t *s_map_small_data;
 
 /* Snapshot of what the overlay shows (worker task rebuilds from these) */
 static aircraft_t   s_ac;
@@ -90,9 +94,6 @@ static void close_cb(lv_event_t *e)
             s_tiles = NULL;
             s_view_ok = false;
         }
-        /* and the ~1 MB decoded world fallback; the small one stays */
-        free(s_map_data);
-        s_map_data = NULL;
     }
 }
 
@@ -157,17 +158,12 @@ static const lv_img_dsc_t *load_png(const char *path, uint8_t **data, lv_img_dsc
     return dsc;
 }
 
-const lv_img_dsc_t *ui_map_get_image(void)
-{
-    return load_png("/assets/map/world.png", &s_map_data, &s_map_dsc);
-}
-
 const lv_img_dsc_t *ui_map_get_image_small(void)
 {
     return load_png("/assets/map/world_small.png", &s_map_small_data, &s_map_small_dsc);
 }
 
-/* Bundled world.png is authored for 800x400; zoomed up to fill larger panels
+/* The world is drawn 800x400, zoomed up to fill larger panels
    (exactly 1.0 on the 800x480 boards). */
 static float world_scale(void)
 {
@@ -311,16 +307,17 @@ static void build_content(void)
     lv_obj_center(xl);
 
     /* Map: tile view when rendered, bundled world map otherwise */
-    const lv_img_dsc_t *map = s_view_ok ? &s_tiles_dsc : ui_map_get_image();
+    const lv_img_dsc_t *map = s_view_ok ? &s_tiles_dsc : ui_map_get_image_small();
     if (map != NULL) {
         lv_obj_t *img = lv_img_create(s_overlay);
         lv_img_set_src(img, map);
         if (s_view_ok) {
             lv_obj_set_pos(img, 0, MAP_Y);
         } else {
-            lv_img_set_zoom(img, (uint16_t)(world_scale() * 256.0f + 0.5f));
-            lv_obj_set_pos(img, (MAP_W - WORLD_W) / 2,
-                                MAP_Y + (MAP_H - WORLD_H) / 2);
+            /* zoomed about its centre, which is the centre of the map */
+            lv_img_set_zoom(img, (uint16_t)(world_scale() * WORLD_W / SMALL_W * 256.0f + 0.5f));
+            lv_obj_set_pos(img, (MAP_W - SMALL_W) / 2,
+                                MAP_Y + (MAP_H - SMALL_H) / 2);
         }
     }
 

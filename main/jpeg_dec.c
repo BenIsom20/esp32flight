@@ -1,5 +1,6 @@
 #include "jpeg_dec.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "esp_heap_caps.h"
@@ -7,7 +8,8 @@
 #include "extra/libs/sjpg/tjpgd.h"
 
 typedef struct {
-    const uint8_t *data;
+    const uint8_t *data;     /* the JPEG in memory, or ... */
+    FILE          *f;        /* ... read from its file a little at a time */
     size_t         size;
     size_t         pos;
     uint16_t      *out;
@@ -17,6 +19,10 @@ typedef struct {
 static size_t jpg_in(JDEC *jd, uint8_t *buf, size_t n)
 {
     jpg_ctx_t *c = jd->device;
+    if (c->f != NULL) {
+        /* buf NULL: the decoder skips n bytes */
+        return buf != NULL ? fread(buf, 1, n, c->f) : fseek(c->f, (long)n, SEEK_CUR) == 0 ? n : 0;
+    }
     if (n > c->size - c->pos) {
         n = c->size - c->pos;
     }
@@ -76,13 +82,14 @@ uint16_t *jpeg_decode_rgb565(const uint8_t *data, size_t len,
     return ctx.out;
 }
 
-bool jpeg_size(const uint8_t *data, size_t len, int *w, int *h)
+bool jpeg_size_file(FILE *f, int *w, int *h)
 {
     void *work = malloc(8192);
-    if (work == NULL) {
+    if (work == NULL || fseek(f, 0, SEEK_SET) != 0) {
+        free(work);
         return false;
     }
-    jpg_ctx_t ctx = { .data = data, .size = len };
+    jpg_ctx_t ctx = { .f = f };
     JDEC jd;
     bool ok = jd_prepare(&jd, jpg_in, work, 8192, &ctx) == JDR_OK;
     if (ok) {
@@ -148,12 +155,13 @@ static int scale_out(JDEC *jd, void *bitmap, JRECT *r)
     return 1;
 }
 
-uint16_t *jpeg_decode_scaled(const uint8_t *data, size_t len, int tw, int th)
+bool jpeg_decode_file(FILE *f, int tw, int th, uint16_t *out)
 {
     void *work = malloc(8192);
-    jpg_scale_t c = { .in = { .data = data, .size = len }, .tw = tw, .th = th };
+    jpg_scale_t c = { .in = { .f = f, .out = out }, .tw = tw, .th = th };
     JDEC jd;
-    bool ok = work != NULL && jd_prepare(&jd, jpg_in, work, 8192, &c) == JDR_OK;
+    bool ok = work != NULL && fseek(f, 0, SEEK_SET) == 0 &&
+              jd_prepare(&jd, jpg_in, work, 8192, &c) == JDR_OK;
     if (ok) {
         uint8_t scale = 0;
         while (scale < 3 && (jd.width >> (scale + 1)) >= tw && (jd.height >> (scale + 1)) >= th) {
@@ -162,15 +170,9 @@ uint16_t *jpeg_decode_scaled(const uint8_t *data, size_t len, int tw, int th)
         c.sw = jd.width >> scale;
         c.sh = jd.height >> scale;
         c.band = heap_caps_malloc((size_t)c.sw * 3 * 17, MALLOC_CAP_SPIRAM);
-        c.in.out = heap_caps_malloc((size_t)tw * th * 2, MALLOC_CAP_SPIRAM);
-        ok = c.band != NULL && c.in.out != NULL && jd_decomp(&jd, scale_out, scale) == JDR_OK &&
-             c.y == th;
+        ok = c.band != NULL && jd_decomp(&jd, scale_out, scale) == JDR_OK && c.y == th;
     }
     free(c.band);
     free(work);
-    if (!ok) {
-        free(c.in.out);
-        return NULL;
-    }
-    return c.in.out;
+    return ok;
 }

@@ -1,6 +1,7 @@
 /* Keep-alive esp_http_client shim over libcurl (tile downloads). */
 
 #include "esp_http_client.h"
+#include "esp_heap_caps.h"
 
 #include <curl/curl.h>
 #include <stdlib.h>
@@ -72,7 +73,9 @@ esp_err_t esp_http_client_perform(esp_http_client_handle_t c)
 {
     ensure_curl(c);
     curl_easy_setopt(c->curl, CURLOPT_URL, c->url);
+    BOARD_TLS_BEGIN();
     CURLcode rc = curl_easy_perform(c->curl);
+    BOARD_TLS_END();
     curl_easy_getinfo(c->curl, CURLINFO_RESPONSE_CODE, &c->status);
     return rc == CURLE_OK ? ESP_OK : ESP_FAIL;
 }

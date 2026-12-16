@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 
 /* The bot token is part of every Telegram URL: keep it out of the log */
@@ -76,7 +77,9 @@ static CURL *mk_handle(const char *url, sink_t *sink)
 static esp_err_t finish(CURL *c, struct curl_slist *hdrs, sink_t *sink,
                         const char *url)
 {
+    BOARD_TLS_BEGIN();
     CURLcode rc = curl_easy_perform(c);
+    BOARD_TLS_END();
     long status = 0;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
     curl_easy_cleanup(c);
@@ -137,7 +140,9 @@ esp_err_t http_get_stream(const char *url, const char *hdr_key, const char *hdr_
         hdrs = curl_slist_append(NULL, line);
         curl_easy_setopt(c, CURLOPT_HTTPHEADER, hdrs);
     }
+    BOARD_TLS_BEGIN();
     CURLcode rc = curl_easy_perform(c);
+    BOARD_TLS_END();
     long status = 0;
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
     curl_easy_cleanup(c);

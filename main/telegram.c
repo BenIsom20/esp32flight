@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
@@ -163,15 +164,35 @@ static void stranger(int64_t chat, const char *first_name)
 
 typedef enum { PHOTO_OK, PHOTO_RETRY, PHOTO_BAD } photo_res_t;
 
-/* Download the best size this device can show into *jpg (free() it) */
-static photo_res_t get_photo(const cJSON *sizes, uint8_t **jpg, size_t *len)
+typedef struct {
+    FILE  *f;
+    size_t len;
+    bool   big;      /* over ISOMS_PHOTO_MAX: a smaller size may do */
+    bool   failed;   /* could not write it */
+} download_t;
+
+/* Each piece goes to flash as it comes: the photo is never whole in RAM */
+static bool download_chunk(const char *data, size_t n, void *ctx)
+{
+    download_t *d = ctx;
+    if (d->len + n > ISOMS_PHOTO_MAX) {
+        d->big = true;
+        return false;
+    }
+    if (fwrite(data, 1, n, d->f) != n) {
+        d->failed = true;
+        return false;
+    }
+    d->len += n;
+    return true;
+}
+
+/* Download the best size this device can show into ISOMS_PHOTO_NEW */
+static photo_res_t get_photo(const cJSON *sizes, size_t *len)
 {
     photo_res_t res = PHOTO_BAD;
     char *ans = malloc(1024);
-    uint8_t *buf = heap_caps_malloc(ISOMS_PHOTO_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (ans == NULL || buf == NULL) {
-        free(ans);
-        free(buf);
+    if (ans == NULL) {
         return PHOTO_RETRY;
     }
     for (int limit = PHOTO_SIDE; res == PHOTO_BAD;) {
@@ -210,25 +231,33 @@ static photo_res_t get_photo(const cJSON *sizes, uint8_t **jpg, size_t *len)
                      path->valuestring);
         }
         cJSON_Delete(root);
-        int w, h;
         if (!ok) {
             res = PHOTO_RETRY;
-        } else if ((err = http_get_to_buffer_t(url, (char *)buf, ISOMS_PHOTO_MAX, len,
-                                               TIMEOUT_MS)) == ESP_ERR_NO_MEM) {
+            continue;
+        }
+        download_t d = { .f = fopen(ISOMS_PHOTO_NEW, "wb") };
+        err = d.f != NULL ? http_get_stream(url, NULL, NULL, download_chunk, &d, TIMEOUT_MS)
+                          : ESP_FAIL;
+        if (d.f != NULL && fclose(d.f) != 0) {
+            d.failed = true;
+        }
+        int w, h;
+        FILE *f;
+        if (d.big) {
             continue;        /* too large */
-        } else if (err != ESP_OK) {
+        } else if (err != ESP_OK || d.failed || d.len == 0) {
             res = PHOTO_RETRY;
-        } else if (jpeg_size(buf, *len, &w, &h)) {
+        } else if ((f = fopen(ISOMS_PHOTO_NEW, "rb")) != NULL &&
+                   (ok = jpeg_size_file(f, &w, &h), fclose(f), ok)) {
             res = PHOTO_OK;
+            *len = d.len;
         } else {
             ESP_LOGW(TAG, "cannot read the %d px photo, trying a smaller one", side);
         }
     }
     free(ans);
-    if (res == PHOTO_OK) {
-        *jpg = buf;
-    } else {
-        free(buf);
+    if (res != PHOTO_OK) {
+        unlink(ISOMS_PHOTO_NEW);
     }
     return res;
 }
@@ -298,9 +327,8 @@ static bool take_message(int64_t update_id, const cJSON *m)
         return false;
     }
     bool ok = true;
-    uint8_t *jpg = NULL;
     size_t jpg_len = 0;
-    photo_res_t got = pic ? get_photo(photo, &jpg, &jpg_len) : PHOTO_OK;
+    photo_res_t got = pic ? get_photo(photo, &jpg_len) : PHOTO_OK;
     s_photo_taken = s_photo_taken || pic;
     if (isoms_clean_text(t, clean, (int)size) == 0 && !pic) {
         send_text(chat_id, msg_id,
@@ -309,7 +337,7 @@ static bool take_message(int64_t update_id, const cJSON *m)
                       : "Isoms flights carry words and photos, no stickers, videos or emoji, and "
                         "no photos sent as a file. This one stayed at the gate.");
     } else if (got == PHOTO_OK && isoms_add(name, clean, (int64_t)date->valuedouble, dur,
-                                            update_id, chat_id, msg_id, jpg,
+                                            update_id, chat_id, msg_id,
                                             jpg_len) != ISOMS_FAILED) {
         s_photo_fails = 0;
     } else {
@@ -323,7 +351,9 @@ static bool take_message(int64_t update_id, const cJSON *m)
             ok = true;
         }
     }
-    free(jpg);
+    if (jpg_len > 0) {
+        unlink(ISOMS_PHOTO_NEW);   /* still there when it could not be stored */
+    }
     free(clean);
     return ok;
 }

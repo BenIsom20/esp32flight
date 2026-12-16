@@ -33,6 +33,10 @@
 #define LV_USE_SJPG 1
 
 #define LV_SHADOW_CACHE_SIZE 0
+#ifdef BOARD_HEAP
+#define LV_IMG_CACHE_DEF_SIZE 0   /* as on the board */
+#else
 #define LV_IMG_CACHE_DEF_SIZE 8
+#endif
 
 #endif
