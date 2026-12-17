@@ -219,24 +219,6 @@ esp_err_t http_post_to_buffer(const char *url, const char *body,
     return finish(c, hdrs, &sink, url);
 }
 
-esp_err_t http_post_text(const char *url, const char *body,
-                         const char *hdr_key, const char *hdr_val)
-{
-    CURL *c = mk_handle(url, NULL);
-    if (c == NULL) {
-        return ESP_FAIL;
-    }
-    struct curl_slist *hdrs = NULL;
-    if (hdr_key != NULL && hdr_val != NULL) {
-        char line[256];
-        snprintf(line, sizeof(line), "%s: %s", hdr_key, hdr_val);
-        hdrs = curl_slist_append(NULL, line);
-        curl_easy_setopt(c, CURLOPT_HTTPHEADER, hdrs);
-    }
-    curl_easy_setopt(c, CURLOPT_COPYPOSTFIELDS, body);
-    return finish(c, hdrs, NULL, url);
-}
-
 /* The device build keeps per-slot connections alive between cycles; here
  * curl's own connection cache would need a persistent handle. Plain GET is
  * fine on a phone-class CPU. */
@@ -248,24 +230,9 @@ esp_err_t http_get_keepalive_t(int slot, const char *url,
     return http_get_keepalive(slot, url, buf, buf_size, out_len);
 }
 
-static const char *s_ka_hdr_key[HTTP_KEEPALIVE_SLOTS];
-static const char *s_ka_hdr_val[HTTP_KEEPALIVE_SLOTS];
-
-void http_keepalive_set_header(int slot, const char *key, const char *val)
-{
-    if (slot < 0 || slot >= HTTP_KEEPALIVE_SLOTS) {
-        return;
-    }
-    s_ka_hdr_key[slot] = key;
-    s_ka_hdr_val[slot] = (val != NULL && val[0] != '\0') ? val : NULL;
-}
-
 esp_err_t http_get_keepalive(int slot, const char *url,
                              char *buf, size_t buf_size, size_t *out_len)
 {
-    if (slot >= 0 && slot < HTTP_KEEPALIVE_SLOTS && s_ka_hdr_val[slot] != NULL) {
-        return http_get_to_buffer_hdr(url, buf, buf_size, out_len,
-                                      s_ka_hdr_key[slot], s_ka_hdr_val[slot]);
-    }
+    (void)slot;
     return http_get_to_buffer(url, buf, buf_size, out_len);
 }

@@ -19,7 +19,7 @@ LVGL_SRC := $(shell find $(LVGL)/src -name '*.c')
 # Device-only modules replaced by platform/ or local equivalents, plus the
 # network-facing ones simshot stubs out.
 CORE_EXCLUDE := main.c lvgl_port.c waveshare_rgb_lcd_port.c tab5_lcd_port.c wifi_mgr.c \
-                mqtt_pub.c settings.c http_util.c
+                settings.c http_util.c
 CORE_SRC := $(filter-out $(addprefix $(ESPF)/main/, $(CORE_EXCLUDE)), \
                          $(wildcard $(ESPF)/main/*.c))
 

@@ -10,9 +10,6 @@
  * (settings fa_limit, default FA_DEFAULT_MONTHLY) that is persisted with
  * the settings and spread evenly over the month (#37). */
 #define FA_DEFAULT_MONTHLY 900
-/* AeroAPI list price of one /flights/{ident} result set, USD. Estimate
- * only: FlightAware's invoice is what counts. */
-#define FA_COST_PER_CALL   0.005
 
 const char *faflight_get_cached(const char *callsign);   /* NULL = not fetched */
 

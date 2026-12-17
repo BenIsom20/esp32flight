@@ -50,9 +50,8 @@ No board at hand? The same radar also ships as an [Android app](#android-app).
 - Live flight list within a configurable radius (1 to 250 NM): airline logo, type, altitude with trend arrow, speed, distance; the 40 nearest of up to 80 tracked
 - Flight details: airline, route with cities, country flags and local airport times, progress bar, ETA and local arrival time, squawk, ADS-B category, aircraft photo (planespotters.net)
 - Spotter line: which way to look (compass + elevation) and a flyover prediction ("passes you in ~3 min at 1.2 km")
-- Five views: list + details, ambient auto-cycling mode, radar on a real map of your area with runway strips of nearby airports, session stats (hourly chart, top airlines, daily records, METAR raw or decoded), retro CRT radar
-- Optional extra objects on the radar: the ISS when it crosses your area, weather balloons from the SondeHub network, and airspace outlines (CTR/TMA/danger, own free openAIP key)
-- Satellites you can see after dusk, computed on the device (SGP4) from CelesTrak data, with a push before high ISS, Tiangong and Hubble passes; aurora alerts from the NOAA K index for your latitude; winds aloft at cruise level on the stats view
+- Five views: list + details, ambient auto-cycling mode, radar on a real map of your area with runway strips of nearby airports, weekly stats from Sunday (hourly chart, top airlines, daily records, METAR raw or decoded), retro CRT radar
+- Optional extra objects on the radar: weather balloons from the SondeHub network and airspace outlines (CTR/TMA/danger, own free openAIP key); winds aloft at cruise level on the stats view
 - Aviation or metric units (ft/kt or m and km/h), one switch
 - Full-screen route map with the great-circle track, swipe pan and zoom, flight trails
 - Map screensaver after idle: your observation circle, every aircraft in range, clock and weather; tap a plane for its route
@@ -60,27 +59,25 @@ No board at hand? The same radar also ships as an [Android app](#android-app).
 - **Window view** filter: only the traffic you can actually see from a window, by compass sector and minimum height above the horizon (Earth curvature included)
 - Full aircraft model names ("BOEING 737-800") for every aircraft from a bundled ICAO type table, whatever the data source sends
 - Night mode, 8 color themes, 24 h or 12 h AM/PM clock, all settings on the touchscreen; auto-cycling can be turned off to follow one flight, or the details can stay on the nearest aircraft
-- **Track a flight**: enter a callsign or registration (in the web panel or on the device) and the screen follows that one flight anywhere in the world, e.g. family on board, with a push when it takes off and when it lands; stop it and your own sky is back
-- Optional **smooth motion** (aircraft glide between updates instead of jumping every 8 s) and **altitude-colored trails** of the last ~15 minutes on the radar, the sky screensaver and the route map
+- **Track a flight**: enter a callsign or registration (in the web panel or on the device) and the screen follows that one flight anywhere in the world, e.g. family on board, with a notice when it takes off and when it lands; stop it and your own sky is back
+- Optional **altitude-colored trails** of the last ~15 minutes on the radar, the sky screensaver and the route map
 - Radar and sky screensaver fill the whole screen with traffic, not just your radius; tap any plane or airport tag for a detail card at the bottom (both switchable)
 - **Wake-up mode**: the screen stays dark until an aircraft comes within a radius you choose, then wakes on the radar with that plane selected
 - Screensaver on a schedule or on demand (tap the clock), optionally without callsign labels; retro radar with your map under the sweep
 - Pick which views the header button cycles through
 - Optional route on the list and radar: origin/destination codes on list rows, cities in the tapped-aircraft bubble
-- Optional backlight brightness control on boards that can dim (slider, off by default), and a choice of map tile providers: OpenStreetMap with a built-in dark style, CARTO with your own free key, or any custom {z}/{x}/{y} tile server
+- Optional backlight brightness control on boards that can dim (slider, off by default); OpenStreetMap map tiles with a built-in dark style
 
 **Data**
 
 - Free community ADS-B sources (adsb.lol, adsb.fi) merged live with automatic failover, refresh every 8 s; a source that refuses access is parked instead of asked every cycle
-- Or your own **dump1090/readsb receiver** on the LAN, alone or **together with the internet sources** (the antenna wins where both see an aircraft), with internet fallback; bare host names are tried as `name.local`
 - Routes cross-checked against the aircraft's real position across three databases, so stale entries are rejected, not displayed
 - Optional FlightAware key adds ticket-style flight numbers (FR4238) and live routes for the aircraft you are looking at, under a monthly call budget with usage and cost on display
 
 **Alerts and integrations**
 
-- Push to your phone via [ntfy.sh](https://ntfy.sh): emergency squawks, watchlist aircraft, incoming flyovers
 - Watchlist with gold highlighting; military and notable heavies (A380, AN-124, C-17...) always stand out
-- MQTT with Home Assistant auto-discovery (aircraft sensors, FlightAware calls and cost this month, a screen on/off switch, a screensaver button, plus the backlight as a dimmable HA light on boards with brightness control enabled), generic JSON webhooks, alert history on flash
+- Alert history on flash: emergency squawks, watchlist aircraft, incoming flyovers
 - **Physical controls**: buttons and rotary encoders on a cheap PCF8574/MCP23017 I2C expander (or free GPIOs where a board has them) mapped to actions like view switching, radar zoom, altitude limits or brightness - configured in the web panel with a learn mode; custom decks can drive the same actions over HTTP (`/api/input`)
 
 **Web panel** at `http://cadar.local`
@@ -108,36 +105,20 @@ All optional, configured in the web panel (Settings tab) or on the device (gear 
 <details>
 <summary><b>Family messages (the Isoms airline)</b></summary>
 
-Messages to a private Telegram bot arrive as gold planes from Isoms International. Each shows on the same detail, map and radar screens as a real flight, with made-up figures. A message stays sealed until its flight lands 15 minutes later (`/urgent text`: one minute); the sender hears about the departure and when it was opened. Opened ones stay in the logbook, up to 100 flights.
+Messages to a private Telegram bot arrive as gold planes from Isoms International. Each shows on the same detail, map and radar screens as a real flight, with made-up figures. A message stays sealed until its flight lands 15 minutes later; the sender hears about the departure and when it was opened. Opened ones stay in the logbook, up to 100 flights.
 
 1. In Telegram, send `/newbot` to [@BotFather](https://t.me/BotFather) and copy the token.
 2. Enter it as **Telegram bot token** (device: gear icon, Integrations) and save. Never put it in a source file.
 3. Everyone in the family writes to the bot once; it answers with their ID. List them under **Approved senders**: `123456789=Mom, 987654321=Dad`.
-4. Optional: where the flights start, as `lat, lon`.
+4. Optional: where the flights start, as `lat, lon` (empty: the Appleton, Wisconsin area).
 
-Photos work the same way, with the words as their caption; an album becomes one flight per photo. Send them as photos, not as files. The device keeps 40 (4 MB in flash). When a new one needs room, the oldest that is not a favourite goes; its words stay in the logbook. Tap the heart on a photo to make it a favourite, up to 25, so that new photos always fit.
+Photos work the same way, with the words as their caption; an album becomes one flight per photo. Send them as photos, not as files. The device keeps 40 (4 MB in flash). When a new one needs room, the oldest opened one that is not a favorite goes with its message (an unopened one loses only its photo). Messages can be deleted on the message page (trash button) or in the web panel (History tab). Tap the heart on a photo to make it a favorite, up to 25, so that new photos always fit.
 
 **Family photos on the idle screen** (device: gear icon, System; or the web panel) chooses what the idle screen does with the photos of opened flights: nothing (map only), photos only, photos left and map right, or in turns: 15 minutes of map, then every photo once. The photos move slowly, with caption, clock and weather on top. The photo modes use the sky map, not the retro radar.
 
-Stickers, videos and files are refused. Telegram keeps unread messages for 24 hours, so what is sent while the device is off for longer is lost. Only one device can use a bot. The flights are kept apart from real traffic (`isoms.c`, `ui_isoms.c`, `ui_slides.c`, `telegram.c`): they never reach lookups, statistics, logs, MQTT or alerts.
-</details>
+**Timers** (the bell button): a focus flight flies one loop over home, inside the radar range, for as long as the study session lasts, and up to four countdowns fly in from far-away cities and land on home at the moment they count to. The bell page shows the countdowns as a departure board. They share one row in the plane list (tap it again for the next one), the idle screen shows the soonest, and a landing takes over the screen.
 
-<details>
-<summary><b>Push notifications to your phone (ntfy.sh)</b></summary>
-
-Free, no account needed.
-
-1. Install the [ntfy](https://ntfy.sh) app (Android/iOS).
-2. In the app, subscribe to a topic with a unique name you invent, e.g. `jans-esp32flight-8341` (anyone who knows the name can read it, so make it non-obvious).
-3. Enter the same topic name in **ntfy.sh topic** and save.
-
-You will get a push for emergency squawks (7500/7600/7700), watchlist aircraft entering your radius and, with **Flyover alerts** enabled, a heads-up a few minutes before an interesting aircraft passes nearly overhead.
-</details>
-
-<details>
-<summary><b>Home Assistant / MQTT</b></summary>
-
-Enter your broker URI as **MQTT broker**, e.g. `mqtt://user:password@192.168.1.10:1883`. The device announces itself via MQTT discovery, so a "Cadar" device appears in Home Assistant automatically with sensors: nearest aircraft (callsign, route, distance), aircraft count and session unique count, FlightAware calls and estimated cost this month, plus a **Screen** switch (backlight off/on, stays off until a tap or "on") and a **Start screensaver** button for automations. No YAML needed.
+Stickers, videos and files are refused. Telegram keeps unread messages for 24 hours, so what is sent while the device is off for longer is lost. Only one device can use a bot. The flights are kept apart from real traffic (`isoms.c`, `ui_isoms.c`, `ui_slides.c`, `telegram.c`): they never reach lookups, statistics, logs or alerts.
 </details>
 
 <details>
@@ -152,25 +133,13 @@ How 0.4.7 keeps the bill in check:
 
 - Only the aircraft you are looking at (the selected one, or one of the three nearest airliners) is ever looked up, one call per minute at most, never while the screen is dark or the app is in the background.
 - **FlightAware calls per month** (web panel, default 900) is a hard budget, persisted across restarts and spread evenly over the month. 900 calls stay inside the free Personal credit at the list price of about $0.005 per call.
-- The panel shows the calls made this month and the estimated cost; Home Assistant gets both as sensors.
-</details>
-
-<details>
-<summary><b>Webhook</b></summary>
-
-On every alert (emergency, watchlist, flyover) the device POSTs `{"source": "esp32flight", "title": "...", "message": "..."}` to the URL in **Webhook URL**. Point it at Node-RED, n8n, a Discord/Slack bridge or your own endpoint.
+- The panel shows the calls made this month and the estimated cost.
 </details>
 
 <details>
 <summary><b>Watchlist</b></summary>
 
-Comma-separated registration or callsign prefixes in **Watchlist**, e.g. `SP-LR,RCH,A388`. Matching aircraft are highlighted in gold and push-notified. Military aircraft and notable heavies are always highlighted, no entry needed.
-</details>
-
-<details>
-<summary><b>Local ADS-B receiver (dump1090 / readsb)</b></summary>
-
-If you run your own receiver (RTL-SDR dongle on a Raspberry Pi with dump1090, readsb, or a feeder image), point **Local receiver URL** at its JSON output, e.g. `http://192.168.1.50:8080/data/aircraft.json`. The device then reads aircraft straight from your antenna instead of internet APIs: faster updates, no rate limits, works even without internet. Falls back to the internet automatically when the receiver is unreachable.
+Comma-separated registration or callsign prefixes in **Watchlist**, e.g. `SP-LR,RCH,A388`. Matching aircraft are highlighted in gold and logged as alerts. Military aircraft and notable heavies are always highlighted, no entry needed.
 </details>
 
 ## HTTP API
@@ -185,7 +154,8 @@ Everything the panel shows is plain HTTP on port 80. The full reference with exa
 | `GET /api/log` | spotting history TSV (epoch, hex, callsign, type, airline) |
 | `GET /api/alerts` | alert history TSV (epoch, title, message) |
 | `GET /screen.bmp` | live 800x480 screenshot of the display |
-| `GET /metrics` | Prometheus metrics (aircraft, session records, heap) |
+| `GET /api/messages` | Isoms logbook; `POST {"delete":no}` deletes one |
+| `GET /metrics` | Prometheus metrics (aircraft, weekly records, heap) |
 | `GET/POST /api/input` | run a named action (`?action=zoom_in`, `next_view`, `wake`, `screensaver`, `screen_off`, `screen_on`, `track_toggle`...) - for buttons, decks, automations |
 | `GET/POST /api/track` | track one flight anywhere: `{"id":"LOT3AB","on":true}`, applied without a restart |
 | `GET /api/input/last` | last physical input event, used by the panel's learn mode |
@@ -197,15 +167,12 @@ With a panel password set, every endpoint requires Basic Auth: `curl -u admin:PA
 
 | What | Source |
 |---|---|
-| Aircraft positions (ADS-B) | [adsb.lol](https://adsb.lol) and [adsb.fi](https://adsb.fi) (personal, non-commercial use) merged; [airplanes.live](https://airplanes.live) closed its public API in 2026 and joins only with a feeder's key |
+| Aircraft positions (ADS-B) | [adsb.lol](https://adsb.lol) and [adsb.fi](https://adsb.fi) (personal, non-commercial use) merged |
 | Routes + airlines | [adsbdb.com](https://www.adsbdb.com), [adsb.lol routeset](https://api.adsb.lol/docs), [hexdb.io](https://hexdb.io) |
 | Map tiles | [OpenStreetMap](https://www.openstreetmap.org/copyright) standard tiles ((c) OpenStreetMap contributors); the dark style is applied on-device |
 | Precipitation radar (optional overlay) | [RainViewer](https://www.rainviewer.com/api.html) |
 | Geocoding, weather, timezones | [Open-Meteo](https://open-meteo.com) |
-| METAR + TAF | [aviationweather.gov](https://aviationweather.gov) (NOAA) |
-| ISS position | computed on the device from [CelesTrak](https://celestrak.org) elements, [wheretheiss.at](https://wheretheiss.at) as fallback |
-| Satellite orbits (optional) | [CelesTrak](https://celestrak.org) GP data, propagated on the device |
-| K index (optional aurora alerts) | [NOAA SWPC](https://www.swpc.noaa.gov) |
+| METAR | [aviationweather.gov](https://aviationweather.gov) (NOAA) |
 | Radiosondes | [SondeHub](https://sondehub.org) community network |
 | Airspace outlines (optional, own free key) | [openAIP](https://www.openaip.net) |
 | IP geolocation | [ip-api.com](https://ip-api.com) |

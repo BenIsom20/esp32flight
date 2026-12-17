@@ -46,7 +46,6 @@ void settings_load(void)
     s_settings.clock_12h = false;
     s_settings.input_map[0] = '\0';
     s_settings.map_light = false;
-    s_settings.local_adsb_use = true;
     s_settings.temp_f = false;
     s_settings.retro_map = false;
     s_settings.amb_style = 0;
@@ -62,18 +61,13 @@ void settings_load(void)
     s_settings.filter_apt_exclude = false;
     s_settings.alt_min_ft = 0;
     s_settings.alt_max_ft = 0;
-    s_settings.taf_enabled = false;
-    s_settings.iss_enabled = false;
     s_settings.sonde_enabled = false;
     s_settings.airspace_enabled = false;
     s_settings.openaip_key[0] = '\0';
-    s_settings.carto_key[0] = '\0';
-    s_settings.tile_url[0] = '\0';
     s_settings.tg_token[0] = '\0';
     s_settings.tg_senders[0] = '\0';
     s_settings.isoms_from[0] = '\0';
     s_settings.idle_mode = 0;
-    s_settings.photo_flight_min = 15;
     s_settings.metric_units = false;
     s_settings.metar_decoded = false;
     s_settings.follow_mode = false;
@@ -85,7 +79,6 @@ void settings_load(void)
     s_settings.amb_sched = false;
     s_settings.amb_from_min = 22 * 60;
     s_settings.amb_to_min = 7 * 60;
-    s_settings.local_merge = false;
     s_settings.track_id[0] = '\0';
     s_settings.track_on = false;
     s_settings.view_enabled = false;
@@ -94,16 +87,11 @@ void settings_load(void)
     s_settings.view_min_elev = 3;
     s_settings.amb_no_labels = false;
     s_settings.view_mask = 0;
-    s_settings.smooth_motion = false;
     s_settings.show_trails = false;
     s_settings.wake_display = false;
     s_settings.wake_radius_nm = 5;
     s_settings.wide_traffic = true;
     s_settings.map_airports = true;
-    s_settings.sat_enabled = false;
-    s_settings.aurora_enabled = false;
-    s_settings.apl_key[0] = '\0';
-    s_settings.airspace_web = true;
     s_settings.airspace_amb = false;
     memset(s_settings.fav_name, 0, sizeof(s_settings.fav_name));
 
@@ -175,8 +163,6 @@ void settings_load(void)
     if (nvs_get_u8(h, "theme", &theme) == ESP_OK) {
         s_settings.theme = theme;
     }
-    get_str(h, "ntfy", s_settings.ntfy_topic, sizeof(s_settings.ntfy_topic));
-    get_str(h, "mqtt", s_settings.mqtt_uri, sizeof(s_settings.mqtt_uri));
     get_str(h, "fakey", s_settings.fa_key, sizeof(s_settings.fa_key));
     uint16_t u16 = 0;
     if (nvs_get_u16(h, "falimit", &u16) == ESP_OK && u16 > 0) {
@@ -189,11 +175,6 @@ void settings_load(void)
         s_settings.fa_month = u16;
     }
     get_str(h, "watch", s_settings.watch_regs, sizeof(s_settings.watch_regs));
-    get_str(h, "webhook", s_settings.webhook_url, sizeof(s_settings.webhook_url));
-    get_str(h, "ladsb", s_settings.local_adsb, sizeof(s_settings.local_adsb));
-    if (nvs_get_u8(h, "ladsb_use", &hide) == ESP_OK) {
-        s_settings.local_adsb_use = hide != 0;
-    }
     if (nvs_get_u8(h, "temp_f", &hide) == ESP_OK) {
         s_settings.temp_f = hide != 0;
     }
@@ -241,9 +222,6 @@ void settings_load(void)
     if (nvs_get_u8(h, "pinnear", &b8) == ESP_OK) {
         s_settings.pin_nearest = b8 != 0;
     }
-    if (nvs_get_u8(h, "lmerge", &b8) == ESP_OK) {
-        s_settings.local_merge = b8 != 0;
-    }
     get_str(h, "trackid", s_settings.track_id, sizeof(s_settings.track_id));
     if (nvs_get_u8(h, "trackon", &b8) == ESP_OK) {
         s_settings.track_on = b8 != 0;
@@ -266,12 +244,6 @@ void settings_load(void)
     if (nvs_get_u8(h, "viewmask", &b8) == ESP_OK) {
         s_settings.view_mask = b8 & 0x1F;
     }
-    if (nvs_get_u8(h, "taf", &b8) == ESP_OK) {
-        s_settings.taf_enabled = b8 != 0;
-    }
-    if (nvs_get_u8(h, "iss", &b8) == ESP_OK) {
-        s_settings.iss_enabled = b8 != 0;
-    }
     if (nvs_get_u8(h, "sonde", &b8) == ESP_OK) {
         s_settings.sonde_enabled = b8 != 0;
     }
@@ -279,16 +251,11 @@ void settings_load(void)
         s_settings.airspace_enabled = b8 != 0;
     }
     get_str(h, "oaipkey", s_settings.openaip_key, sizeof(s_settings.openaip_key));
-    get_str(h, "cartokey", s_settings.carto_key, sizeof(s_settings.carto_key));
-    get_str(h, "tileurl", s_settings.tile_url, sizeof(s_settings.tile_url));
     get_str(h, "tgtoken", s_settings.tg_token, sizeof(s_settings.tg_token));
     get_str(h, "tgsenders", s_settings.tg_senders, sizeof(s_settings.tg_senders));
     get_str(h, "isomsfrom", s_settings.isoms_from, sizeof(s_settings.isoms_from));
     if (nvs_get_u8(h, "idlemode", &b8) == ESP_OK) {
         s_settings.idle_mode = b8 != 0;   /* older photo modes: half and half */
-    }
-    if (nvs_get_u8(h, "photomin", &b8) == ESP_OK && b8 >= 1 && b8 <= 60) {
-        s_settings.photo_flight_min = b8;
     }
     if (nvs_get_u8(h, "metric", &b8) == ESP_OK) {
         s_settings.metric_units = b8 != 0;
@@ -301,9 +268,6 @@ void settings_load(void)
     }
     if (nvs_get_u8(h, "nauto", &b8) == ESP_OK) {
         s_settings.night_auto = b8 != 0;
-    }
-    if (nvs_get_u8(h, "smooth", &b8) == ESP_OK) {
-        s_settings.smooth_motion = b8 != 0;
     }
     if (nvs_get_u8(h, "trails", &b8) == ESP_OK) {
         s_settings.show_trails = b8 != 0;
@@ -320,16 +284,6 @@ void settings_load(void)
     }
     if (nvs_get_u8(h, "mapapts", &b8) == ESP_OK) {
         s_settings.map_airports = b8 != 0;
-    }
-    if (nvs_get_u8(h, "satvis", &b8) == ESP_OK) {
-        s_settings.sat_enabled = b8 != 0;
-    }
-    if (nvs_get_u8(h, "aurora", &b8) == ESP_OK) {
-        s_settings.aurora_enabled = b8 != 0;
-    }
-    get_str(h, "aplkey", s_settings.apl_key, sizeof(s_settings.apl_key));
-    if (nvs_get_u8(h, "aspweb", &b8) == ESP_OK) {
-        s_settings.airspace_web = b8 != 0;
     }
     if (nvs_get_u8(h, "aspamb", &b8) == ESP_OK) {
         s_settings.airspace_amb = b8 != 0;
@@ -385,14 +339,9 @@ esp_err_t settings_save(void)
     nvs_set_str(h, "inputmap", s_settings.input_map);
     nvs_set_u8(h, "amb_style", s_settings.amb_style);
     nvs_set_u8(h, "theme", (uint8_t)s_settings.theme);
-    nvs_set_str(h, "ntfy", s_settings.ntfy_topic);
-    nvs_set_str(h, "mqtt", s_settings.mqtt_uri);
     nvs_set_str(h, "fakey", s_settings.fa_key);
     nvs_set_u16(h, "falimit", s_settings.fa_limit);
     nvs_set_str(h, "watch", s_settings.watch_regs);
-    nvs_set_str(h, "webhook", s_settings.webhook_url);
-    nvs_set_str(h, "ladsb", s_settings.local_adsb);
-    nvs_set_u8(h, "ladsb_use", s_settings.local_adsb_use ? 1 : 0);
     nvs_set_u8(h, "temp_f", s_settings.temp_f ? 1 : 0);
     nvs_set_str(h, "webpass", s_settings.web_pass);
     nvs_set_str(h, "fltapt", s_settings.filter_airport);
@@ -409,7 +358,6 @@ esp_err_t settings_save(void)
     nvs_set_i32(h, "amb_from", s_settings.amb_from_min);
     nvs_set_i32(h, "amb_to", s_settings.amb_to_min);
     nvs_set_u8(h, "pinnear", s_settings.pin_nearest ? 1 : 0);
-    nvs_set_u8(h, "lmerge", s_settings.local_merge ? 1 : 0);
     nvs_set_str(h, "trackid", s_settings.track_id);
     nvs_set_u8(h, "trackon", s_settings.track_on ? 1 : 0);
     nvs_set_u8(h, "view", s_settings.view_enabled ? 1 : 0);
@@ -418,32 +366,22 @@ esp_err_t settings_save(void)
     nvs_set_i32(h, "view_elev", s_settings.view_min_elev);
     nvs_set_u8(h, "amb_nolbl", s_settings.amb_no_labels ? 1 : 0);
     nvs_set_u8(h, "viewmask", s_settings.view_mask);
-    nvs_set_u8(h, "taf", s_settings.taf_enabled ? 1 : 0);
-    nvs_set_u8(h, "iss", s_settings.iss_enabled ? 1 : 0);
     nvs_set_u8(h, "sonde", s_settings.sonde_enabled ? 1 : 0);
     nvs_set_u8(h, "airsp", s_settings.airspace_enabled ? 1 : 0);
     nvs_set_str(h, "oaipkey", s_settings.openaip_key);
-    nvs_set_str(h, "cartokey", s_settings.carto_key);
-    nvs_set_str(h, "tileurl", s_settings.tile_url);
     nvs_set_str(h, "tgtoken", s_settings.tg_token);
     nvs_set_str(h, "tgsenders", s_settings.tg_senders);
     nvs_set_str(h, "isomsfrom", s_settings.isoms_from);
     nvs_set_u8(h, "idlemode", s_settings.idle_mode);
-    nvs_set_u8(h, "photomin", s_settings.photo_flight_min);
     nvs_set_u8(h, "metric", s_settings.metric_units ? 1 : 0);
     nvs_set_u8(h, "mdec", s_settings.metar_decoded ? 1 : 0);
     nvs_set_u8(h, "follow", s_settings.follow_mode ? 1 : 0);
     nvs_set_u8(h, "nauto", s_settings.night_auto ? 1 : 0);
-    nvs_set_u8(h, "smooth", s_settings.smooth_motion ? 1 : 0);
     nvs_set_u8(h, "trails", s_settings.show_trails ? 1 : 0);
     nvs_set_u8(h, "wakedisp", s_settings.wake_display ? 1 : 0);
     nvs_set_i32(h, "wakerad", s_settings.wake_radius_nm);
     nvs_set_u8(h, "widetfc", s_settings.wide_traffic ? 1 : 0);
     nvs_set_u8(h, "mapapts", s_settings.map_airports ? 1 : 0);
-    nvs_set_u8(h, "satvis", s_settings.sat_enabled ? 1 : 0);
-    nvs_set_u8(h, "aurora", s_settings.aurora_enabled ? 1 : 0);
-    nvs_set_str(h, "aplkey", s_settings.apl_key);
-    nvs_set_u8(h, "aspweb", s_settings.airspace_web ? 1 : 0);
     nvs_set_u8(h, "aspamb", s_settings.airspace_amb ? 1 : 0);
     for (int f = 0; f < 3; f++) {
         char key[12], val[64];

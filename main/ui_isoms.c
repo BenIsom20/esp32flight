@@ -13,6 +13,7 @@
 #include "lvgl_port.h"
 #include "settings.h"
 #include "theme.h"
+#include "tilemap.h"
 #include "trip.h"
 #include "tz.h"
 #include "ui.h"
@@ -44,9 +45,15 @@ LV_IMG_DECLARE(img_isoms);
 /* waiting flights, newest first; refreshed by the one-second timer */
 static isoms_flight_t s_wait[24];
 static int      s_wait_n;
-/* the rows on top of the plane list: focus and countdown, then s_wait */
+/* the rows on top of the plane list: focus, one countdown, then s_wait */
 static isoms_flight_t s_rows[ISOMS_ROWS];
 static int      s_rows_n;
+/* what the maps draw: focus, every countdown, then s_wait */
+static isoms_flight_t s_planes[ISOMS_PLANES];
+static int      s_planes_n;
+static uint32_t s_cd[TRIP_CD_MAX];  /* soonest first */
+static int      s_cd_n;
+static uint32_t s_cd_shown;         /* the countdown on its row */
 static uint32_t s_trip_gen;
 static uint32_t s_gen_seen;
 static int      s_rows_minute = -1;
@@ -111,16 +118,44 @@ void ui_isoms_eta_text(const isoms_flight_t *f, char *out, size_t n)
 
 static void rows_build(void)
 {
-    s_rows_n = 0;
-    if (trip_get(TRIP_FOCUS, &s_rows[s_rows_n])) {
-        s_rows_n++;
+    s_cd_n = trip_cd_list(s_cd, TRIP_CD_MAX);
+    int shown = 0;
+    for (int i = 0; i < s_cd_n; i++) {
+        if (s_cd[i] == s_cd_shown) {
+            shown = i;
+        }
     }
-    if (trip_get(TRIP_CD, &s_rows[s_rows_n])) {
-        s_rows_n++;
+    s_rows_n = s_planes_n = 0;
+    if (trip_get(TRIP_FOCUS, &s_planes[s_planes_n])) {
+        s_rows[s_rows_n++] = s_planes[s_planes_n++];
     }
+    for (int i = 0; i < s_cd_n; i++) {
+        if (trip_get(s_cd[i], &s_planes[s_planes_n])) {
+            if (i == shown) {
+                s_rows[s_rows_n++] = s_planes[s_planes_n];
+            }
+            s_planes_n++;
+        }
+    }
+    s_cd_shown = s_cd_n > 0 ? s_cd[shown] : 0;
     for (int i = 0; i < s_wait_n && s_rows_n < ISOMS_ROWS; i++) {
         s_rows[s_rows_n++] = s_wait[i];
+        if (s_planes_n < ISOMS_PLANES) {
+            s_planes[s_planes_n++] = s_wait[i];
+        }
     }
+}
+
+uint32_t ui_isoms_cd_next(uint32_t no)
+{
+    for (int i = 0; i < s_cd_n; i++) {
+        if (s_cd[i] == no) {
+            s_cd_shown = s_cd[(i + 1) % s_cd_n];
+            rows_build();
+            return s_cd_shown;
+        }
+    }
+    return no;
 }
 
 void ui_isoms_when(int64_t t, char *out, size_t n)
@@ -165,17 +200,18 @@ void ui_isoms_row_fill(int i, lv_obj_t *row)
     snprintf(buf, sizeof(buf), "Isoms %u", isoms_flight_number(f->no));
     set_text(lv_obj_get_child(row, 0), buf);
     color_if_changed(lv_obj_get_child(row, 0), COL_GOLD);
+    char kind[24] = "COUNTDOWN";
+    for (int k = 0; k < s_cd_n && s_cd_n > 1; k++) {
+        if (s_cd[k] == f->no) {
+            snprintf(kind, sizeof(kind), "COUNTDOWN %d/%d", k + 1, s_cd_n);
+        }
+    }
     set_text(lv_obj_get_child(row, 1), down ? "LANDED" : !trip ? "SEALED" :
-                                        f->no == TRIP_FOCUS ? "FOCUS" : "COUNTDOWN");
+                                        f->no == TRIP_FOCUS ? "FOCUS" : kind);
     color_if_changed(lv_obj_get_child(row, 1), down || trip ? COL_GOLD : COL_DIM);
 
     ui_isoms_eta_text(f, eta, sizeof(eta));
-    const char *to = NULL;
-    double a, b, c, d;
-    if (f->no == TRIP_FOCUS) {
-        trip_ends(f->no, &a, &b, &c, &d, NULL, NULL, NULL, &to);
-    }
-    snprintf(buf, sizeof(buf), "%s%s  -  %s", to ? "to " : "", to ? to : f->sender,
+    snprintf(buf, sizeof(buf), "%s  -  %s", f->no == TRIP_FOCUS ? "a loop over home" : f->sender,
              down && trip ? "landed" : eta);
     /* the plane rows use an ASCII font, a name may need more */
     font_if_changed(lv_obj_get_child(row, 2), F_14);
@@ -210,6 +246,16 @@ static char s_eta[32];
 const char *ui_isoms_eta(void)
 {
     return s_eta;
+}
+
+double ui_isoms_route_progress(const route_info_t *rt, double lat, double lon)
+{
+    isoms_flight_t f;
+    if (strcmp(rt->airline_icao, ISOMS_LOGO_CODE) == 0 && isoms_get((uint32_t)rt->fetched_ms, &f)) {
+        return isoms_progress(&f);
+    }
+    return geo_progress(rt->origin.lat, rt->origin.lon, rt->destination.lat,
+                        rt->destination.lon, lat, lon);
 }
 
 bool ui_isoms_data(uint32_t no, aircraft_t *ac, route_info_t *rt, char *airline, size_t n)
@@ -248,6 +294,7 @@ bool ui_isoms_data(uint32_t no, aircraft_t *ac, route_info_t *rt, char *airline,
     memset(rt, 0, sizeof(*rt));
     strlcpy(rt->callsign, ac->callsign, sizeof(rt->callsign));
     strlcpy(rt->airline_icao, ISOMS_LOGO_CODE, sizeof(rt->airline_icao));
+    rt->fetched_ms = no;   /* never cached: carries the flight for its progress */
     const char *oi = "ISM", *oc = ISOMS_ORIGIN, *di = "PVU", *dc = isoms_home_name();
     if (trip_is(no)) {
         rt->valid = trip_ends(no, &rt->origin.lat, &rt->origin.lon, &rt->destination.lat,
@@ -279,8 +326,8 @@ bool ui_isoms_data(uint32_t no, aircraft_t *ac, route_info_t *rt, char *airline,
     }
     if (no == TRIP_FOCUS) {
         snprintf(airline, n, "Focus session");
-    } else if (no == TRIP_CD) {
-        snprintf(airline, n, "%s", trip_cd_reason());
+    } else if (trip_is_cd(no)) {
+        snprintf(airline, n, "%s", trip_cd_reason(no));
     } else {
         snprintf(airline, n, "From %s", f.sender);
     }
@@ -316,16 +363,39 @@ const lv_img_dsc_t *ui_isoms_logo(void)
 
 /* ---------- gold planes on the radar ---------- */
 
-void ui_isoms_draw(lv_obj_t *panel, isoms_place_t place)
+/* plane i of s_planes, when it flies and is in view */
+static bool plane_at(int i, isoms_place_t place, int *x, int *y, float *trk)
 {
-    static lv_obj_t *img[ISOMS_ROWS];
-    for (int i = 0; i < ISOMS_ROWS; i++) {
-        double lat, lon;
+    double lat, lon;
+    return i < s_planes_n && s_planes[i].state == ISOMS_AIR &&
+           isoms_seconds_left(&s_planes[i]) >= 0 &&
+           isoms_position(&s_planes[i], &lat, &lon, trk) && place(lat, lon, x, y);
+}
+
+uint32_t ui_isoms_pick(isoms_place_t place, int px, int py, int r)
+{
+    uint32_t best = 0;
+    int best_d2 = r * r + 1;
+    for (int i = 0; i < s_planes_n; i++) {
+        int x, y;
+        float trk;
+        if (plane_at(i, place, &x, &y, &trk)) {
+            int d2 = (px - x) * (px - x) + (py - y) * (py - y);
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                best = s_planes[i].no;
+            }
+        }
+    }
+    return best;
+}
+
+void ui_isoms_draw(lv_obj_t *panel, isoms_place_t place, lv_obj_t *img[ISOMS_PLANES])
+{
+    for (int i = 0; i < ISOMS_PLANES; i++) {
         float trk;
         int x, y;
-        bool show = i < s_rows_n && s_rows[i].state == ISOMS_AIR &&
-                    isoms_seconds_left(&s_rows[i]) >= 0 &&
-                    isoms_position(&s_rows[i], &lat, &lon, &trk) && place(lat, lon, &x, &y);
+        bool show = plane_at(i, place, &x, &y, &trk);
         if (!show) {
             if (img[i] != NULL) {
                 lv_obj_add_flag(img[i], LV_OBJ_FLAG_HIDDEN);
@@ -361,6 +431,57 @@ static void ov_close_cb(lv_event_t *e)
 {
     (void)e;
     ov_close();
+    ui_clear_isoms();   /* back on the main screen without that flight */
+}
+
+/* ---- delete, after an "are you sure" ---- */
+
+static lv_obj_t *s_ask;
+static uint32_t  s_del_no;
+
+static void del_job(void)
+{
+    isoms_delete(s_del_no);
+}
+
+static void ask_cb(lv_event_t *e)
+{
+    bool yes = lv_event_get_user_data(e) != NULL;
+    lv_obj_del_async(s_ask);
+    s_ask = NULL;
+    if (yes && tilemap_worker_submit(del_job)) {
+        ov_close();
+        ui_clear_isoms();
+        ui_toast("Deleted");
+    }
+}
+
+static void del_cb(lv_event_t *e)
+{
+    s_del_no = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
+    s_ask = lv_obj_create(lv_layer_top());
+    lv_obj_set_size(s_ask, LV_HOR_RES, LV_VER_RES);
+    lv_obj_set_pos(s_ask, 0, 0);
+    plain(s_ask);
+    lv_obj_set_style_bg_color(s_ask, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(s_ask, LV_OPA_60, 0);
+    lv_obj_t *card = lv_obj_create(s_ask);
+    plain(card);
+    lv_obj_set_size(card, UISX(440), UISY(190));
+    lv_obj_center(card);
+    lv_obj_set_style_bg_color(card, COL_PANEL, 0);
+    lv_obj_set_style_radius(card, UISY(14), 0);
+    lv_obj_t *t = label(card, F_20, COL_TEXT, "Delete this message and its photo? This cannot be undone.");
+    lv_obj_set_width(t, UISX(400));
+    lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
+    lv_obj_align(t, LV_ALIGN_TOP_MID, 0, UISY(22));
+    lv_obj_t *keep = button(card, "Keep", F_16, COL_ROW, COL_TEXT, ask_cb, NULL);
+    lv_obj_set_size(keep, UISX(180), UISY(52));
+    lv_obj_align(keep, LV_ALIGN_BOTTOM_LEFT, UISX(20), -UISY(18));
+    lv_obj_t *del = button(card, LV_SYMBOL_TRASH "  Delete", F_16, lv_color_hex(0xc0392b),
+                           lv_color_hex(0xffffff), ask_cb, (void *)1);
+    lv_obj_set_size(del, UISX(180), UISY(52));
+    lv_obj_align(del, LV_ALIGN_BOTTOM_RIGHT, -UISX(20), -UISY(18));
 }
 
 static void logbook_cb(lv_event_t *e)
@@ -427,6 +548,11 @@ void ui_isoms_show_message(uint32_t no)
         left += UISX(452);
         lv_obj_align(ui_slides_heart(s_ov, &f), LV_ALIGN_TOP_RIGHT, -UISX(218), UISY(8));
     }
+    lv_obj_t *del = button(s_ov, LV_SYMBOL_TRASH, F_16, COL_PANEL, COL_TEXT, del_cb,
+                           (void *)(uintptr_t)no);
+    lv_obj_set_style_shadow_width(del, 0, 0);
+    lv_obj_set_size(del, UISX(52), UISY(40));
+    lv_obj_align(del, LV_ALIGN_TOP_RIGHT, -UISX(f.photo ? 282 : 218), UISY(8));
     lv_obj_t *card = lv_obj_create(s_ov);
     lv_obj_set_size(card, LV_HOR_RES - left - UISX(14), page_h);
     lv_obj_set_pos(card, left, HEAD_H + UISY(8));

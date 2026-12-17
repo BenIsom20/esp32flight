@@ -385,7 +385,7 @@ static void heart_cb(lv_event_t *e)
     if (isoms_photo_fav(f.no, !f.fav)) {
         heart_paint(btn, !f.fav);
     } else {
-        ui_notice("Favourites are full, so that new photos still fit. Take a heart off another one first.");
+        ui_notice("Favorites are full, so that new photos still fit. Take a heart off another one first.");
     }
 }
 

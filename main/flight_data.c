@@ -174,18 +174,6 @@ static void parse_aircraft(const cJSON *jac, aircraft_t *ac)
     if ((j = cJSON_GetObjectItem(jac, "track")) && cJSON_IsNumber(j)) {
         ac->track_deg = (float)j->valuedouble;
     }
-    if ((j = cJSON_GetObjectItem(jac, "track_rate")) && cJSON_IsNumber(j)) {
-        float r = (float)j->valuedouble;
-        if (r > 10.0f) r = 10.0f;
-        if (r < -10.0f) r = -10.0f;
-        ac->track_rate_dps = r;
-    }
-    if ((j = cJSON_GetObjectItem(jac, "seen_pos")) && cJSON_IsNumber(j)) {
-        float sp = (float)j->valuedouble;
-        if (sp < 0.0f) sp = 0.0f;
-        if (sp > 60.0f) sp = 60.0f;
-        ac->seen_pos_s = sp;
-    }
     if (((j = cJSON_GetObjectItem(jac, "baro_rate")) ||
          (j = cJSON_GetObjectItem(jac, "vert_rate"))) && cJSON_IsNumber(j)) {
         ac->baro_rate_fpm = (int)j->valuedouble;
@@ -356,11 +344,9 @@ static int union_into(aircraft_list_t *out, const aircraft_list_t *extra)
 }
 
 /* Park a source that refused us at the HTTP level instead of asking it
- * again every cycle. airplanes.live closed its public API in Sept 2026
- * (403 "contact us" for non-feeders), so a 401/403 parks for 6 h; a 429
- * rate limit for 5 min. Transport errors are not parked: weak Wi-Fi
+ * again every cycle: a 401/403 parks for 6 h; a 429 rate limit for 5 min. Transport errors are not parked: weak Wi-Fi
  * recovers on its own. */
-#define N_SOURCES 3
+#define N_SOURCES 2
 static int64_t s_parked_until_ms[N_SOURCES];
 
 static void park_if_refused(int src, esp_err_t err, int64_t now_ms)
@@ -379,28 +365,9 @@ static void park_if_refused(int src, esp_err_t err, int64_t now_ms)
              src, status, (int)(hold_ms / 60000));
 }
 
-/* airplanes.live (source 2) closed its open API in August 2026: it now
- * answers only requests with a feeder's X-API-Key, and a feeder key is good
- * for 7200 requests a day. Without a key it is skipped; with one it runs at
- * most every 15 s (5760 a day) instead of every 8 s cycle. */
-#define APL_SRC        2
-#define APL_MIN_GAP_MS 15000
-static int64_t s_apl_last_ms = -APL_MIN_GAP_MS;
-
 static bool source_due(int i, int64_t now_ms)
 {
-    if (now_ms < s_parked_until_ms[i]) {
-        return false;
-    }
-    if (i == APL_SRC) {
-        const char *key = settings_get()->apl_key;
-        if (key[0] == '\0' || now_ms - s_apl_last_ms < APL_MIN_GAP_MS) {
-            return false;
-        }
-        http_keepalive_set_header(APL_SRC, "X-API-Key", key);
-        s_apl_last_ms = now_ms;
-    }
-    return true;
+    return now_ms >= s_parked_until_ms[i];
 }
 
 /* Internet aggregators, in preference order, with the union pass. */
@@ -409,12 +376,10 @@ static esp_err_t fetch_internet(double lat, double lon, int radius_nm,
 {
     /* adsb.fi: v3 is the current endpoint (v2 lat/lon is deprecated and
      * answers with the old "aircraft" key); it caps the radius at 250 nm,
-     * the same as our settings. Personal, non-commercial use, 1 req/s.
-     * airplanes.live stays last and needs a key (see source_due). */
+     * the same as our settings. Personal, non-commercial use, 1 req/s. */
     static const char *src_fmt[N_SOURCES] = {
         "https://api.adsb.lol/v2/point/%.4f/%.4f/%d",
         "https://opendata.adsb.fi/api/v3/lat/%.4f/lon/%.4f/dist/%d",
-        "https://api.airplanes.live/v2/point/%.4f/%.4f/%d",
     };
     /* The very first fetch skips the union request: it costs a full TLS
      * handshake and the boot screen is waiting. MLAT-only targets join
@@ -477,51 +442,6 @@ static esp_err_t fetch_internet(double lat, double lon, int radius_nm,
     return err;
 }
 
-/* LAN receiver URL with a bare host name ("http://adsbpi:8080/...") that
- * the router's DNS does not know: retry it as host.local over mDNS (#35
- * report). Remembered once it works. */
-static bool local_url_mdns(const char *url, char *out, size_t n)
-{
-    const char *h = strstr(url, "://");
-    h = h ? h + 3 : url;
-    size_t hl = strcspn(h, ":/");
-    if (hl == 0 || hl > 40) {
-        return false;
-    }
-    bool dot = false, alpha = false;
-    for (size_t i = 0; i < hl; i++) {
-        if (h[i] == '.') dot = true;
-        if ((h[i] >= 'a' && h[i] <= 'z') || (h[i] >= 'A' && h[i] <= 'Z')) alpha = true;
-    }
-    if (dot || !alpha || strncmp(h, "localhost", hl) == 0) {
-        return false;
-    }
-    snprintf(out, n, "%.*s.local%s", (int)(h - url + hl), url, h + hl);
-    return true;
-}
-
-static esp_err_t fetch_local(const char *local, double lat, double lon,
-                             aircraft_list_t *out, char *buf)
-{
-    static bool s_use_mdns;
-    char alt[128];
-    bool have_alt = local_url_mdns(local, alt, sizeof(alt));
-    const char *url = (s_use_mdns && have_alt) ? alt : local;
-    esp_err_t lerr = http_get_to_buffer(url, buf, FETCH_BUF_SIZE, NULL);
-    if (lerr != ESP_OK && have_alt && !s_use_mdns &&
-        lerr < ESP_ERR_HTTP_BASE + 100) {
-        lerr = http_get_to_buffer(alt, buf, FETCH_BUF_SIZE, NULL);
-        if (lerr == ESP_OK) {
-            s_use_mdns = true;
-            ESP_LOGI(TAG, "local receiver reached as %s", alt);
-        }
-    }
-    if (lerr == ESP_OK) {
-        lerr = parse_point_response(buf, lat, lon, out);
-    }
-    return lerr;
-}
-
 esp_err_t flight_fetch_nearby(double lat, double lon, int radius_nm, aircraft_list_t *out)
 {
     /* Persistent singleton: allocated on the first (early) fetch and kept.
@@ -534,33 +454,6 @@ esp_err_t flight_fetch_nearby(double lat, double lon, int radius_nm, aircraft_li
     }
     if (buf == NULL) {
         return ESP_ERR_NO_MEM;
-    }
-
-    /* LAN receiver first, when configured and enabled (the switch lets
-     * owners flip to the internet view without wiping the URL, #17).
-     * With local_merge on, the internet aggregators fill in what the
-     * antenna cannot hear; the receiver's own records win on overlap. */
-    const settings_t *cfg = settings_get();
-    if (cfg->local_adsb[0] != '\0' && cfg->local_adsb_use) {
-        esp_err_t lerr = fetch_local(cfg->local_adsb, lat, lon, out, buf);
-        if (lerr == ESP_OK) {
-            if (cfg->local_merge) {
-                aircraft_list_t *net = heap_caps_malloc(sizeof(*net), MALLOC_CAP_SPIRAM);
-                if (net != NULL && fetch_internet(lat, lon, radius_nm, net, buf) == ESP_OK) {
-                    int added = union_into(out, net);
-                    if (added > 0) {
-                        ESP_LOGI(TAG, "local + internet: %d aircraft from the internet", added);
-                    }
-                }
-                free(net);
-            }
-            localize_and_filter(out, lat, lon, radius_nm);
-            qsort(out->ac, out->count, sizeof(aircraft_t), cmp_by_dist);
-            out->fetched_at_ms = esp_timer_get_time() / 1000;
-            return ESP_OK;
-        }
-        ESP_LOGW(TAG, "local receiver failed (%s), falling back to internet",
-                 esp_err_to_name(lerr));
     }
 
     esp_err_t err = fetch_internet(lat, lon, radius_nm, out, buf);

@@ -7,26 +7,25 @@
 
 /* The Isoms airline: every family message is a flight that carries it to
  * the owner's home. The flights live in their own list and never enter the
- * list of real aircraft, so billed lookups, statistics, logs, MQTT and
+ * list of real aircraft, so billed lookups, statistics, logs and
  * alerts cannot see them.
  *
  * A message is sealed until its flight has landed: isoms_text() is the only
  * way to its words and answers NULL before that. Never log a text.
  *
  * A flight can carry a photo, kept as a JPEG file of its own. When the room
- * for photos runs out the oldest one that is not a favourite goes; its flight
- * and its words stay in the logbook. */
+ * for photos runs out the oldest opened one that is not a favorite goes,
+ * and its message with it; an unopened one loses only its photo. */
 
 #define ISOMS_OWNER     "Cady"
 #define ISOMS_ORIGIN    "Isoms International"
 #define ISOMS_MAX       100         /* flights kept in the logbook */
 #define ISOMS_FLIGHT_S  (15 * 60)
-#define ISOMS_URGENT_S  60
 
 #define ISOMS_PHOTOS     40                  /* kept at once */
 #define ISOMS_PHOTO_ROOM (4 * 1024 * 1024)   /* for all of them together */
 #define ISOMS_PHOTO_MAX  (400 * 1024)        /* one */
-/* Favourites may take five eighths of the photos and of the room, so that
+/* Favorites may take five eighths of the photos and of the room, so that
  * new ones always find a place. */
 #define ISOMS_FAVS       (ISOMS_PHOTOS * 5 / 8)
 
@@ -74,6 +73,8 @@ unsigned isoms_flight_number(uint32_t no);
 char *isoms_text(uint32_t no);
 /* She opened it. Refused before landing. Saved in the background. */
 bool  isoms_open(uint32_t no);
+/* Gone for good, with its photo. Writes flash: not from a PSRAM stack. */
+bool  isoms_delete(uint32_t no);
 
 /* The photos of opened flights, newest first: the next one before flight
  * "before", 0 to begin. False at the end. */
@@ -83,7 +84,7 @@ bool  isoms_photo_next(uint32_t before, isoms_flight_t *out);
  * isoms_photo_close(): no photo can be added or removed while it is open. */
 FILE *isoms_photo_open(uint32_t no);
 void  isoms_photo_close(FILE *f);
-/* Keep it when room is made. False when there are too many favourites. */
+/* Keep it when room is made. False when there are too many favorites. */
 bool  isoms_photo_fav(uint32_t no, bool on);
 /* Flash the photos may still take: other caches have to leave it free. */
 size_t isoms_photo_room(void);

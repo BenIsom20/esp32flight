@@ -131,12 +131,11 @@ static bool send_text(int64_t chat, int64_t reply_to, const char *text)
 
 static void greet(int64_t chat, const char *name)
 {
-    char msg[420];
+    char msg[320];
     snprintf(msg, sizeof(msg),
              "Welcome aboard the Isoms airline, %s! Every message and photo you send here flies to " ISOMS_OWNER
              " and stays sealed until it lands, %d minutes later.\n\n"
-             "/urgent followed by your message is the express flight: it lands in a minute. "
-             "For a photo, write it in the caption.",
+             "To send words with a photo, write them in the caption.",
              name, ISOMS_FLIGHT_S / 60);
     send_text(chat, 0, msg);
 }
@@ -312,11 +311,7 @@ static bool take_message(int64_t update_id, const cJSON *m)
     if (pic) {
         t = album_caption(m, t);
     }
-    int32_t dur = pic ? settings_get()->photo_flight_min * 60 : ISOMS_FLIGHT_S;
-    if (strcspn(t, " \n@") == 7 && strncmp(t, "/urgent", 7) == 0) {
-        t += strcspn(t, " \n");
-        dur = ISOMS_URGENT_S;
-    } else if (t[0] == '/' && !pic) {
+    if (t[0] == '/' && !pic) {
         greet(chat_id, name);
         return true;
     }
@@ -332,11 +327,9 @@ static bool take_message(int64_t update_id, const cJSON *m)
     s_photo_taken = s_photo_taken || pic;
     if (isoms_clean_text(t, clean, (int)size) == 0 && !pic) {
         send_text(chat_id, msg_id,
-                  dur == ISOMS_URGENT_S
-                      ? "Put your message behind /urgent, all in one go."
-                      : "Isoms flights carry words and photos, no stickers, videos or emoji, and "
-                        "no photos sent as a file. This one stayed at the gate.");
-    } else if (got == PHOTO_OK && isoms_add(name, clean, (int64_t)date->valuedouble, dur,
+                  "Isoms flights carry words and photos, no stickers, videos or emoji, and "
+                  "no photos sent as a file. This one stayed at the gate.");
+    } else if (got == PHOTO_OK && isoms_add(name, clean, (int64_t)date->valuedouble, ISOMS_FLIGHT_S,
                                             update_id, chat_id, msg_id,
                                             jpg_len) != ISOMS_FAILED) {
         s_photo_fails = 0;

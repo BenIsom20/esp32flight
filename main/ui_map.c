@@ -18,6 +18,7 @@
 #include "settings.h"
 #include "tilemap.h"
 #include "trails.h"
+#include "ui_isoms.h"
 
 #include "esp_heap_caps.h"
 #include "extra/libs/png/lodepng.h"
@@ -314,7 +315,7 @@ static void build_content(void)
         if (s_view_ok) {
             lv_obj_set_pos(img, 0, MAP_Y);
         } else {
-            /* zoomed about its centre, which is the centre of the map */
+            /* zoomed about its center, which is the center of the map */
             lv_img_set_zoom(img, (uint16_t)(world_scale() * WORLD_W / SMALL_W * 256.0f + 0.5f));
             lv_obj_set_pos(img, (MAP_W - SMALL_W) / 2,
                                 MAP_Y + (MAP_H - SMALL_H) / 2);
@@ -414,9 +415,7 @@ static void build_content(void)
     /* Footer */
     char foot[200];
     if (have_route) {
-        double prog = geo_progress(rt->origin.lat, rt->origin.lon,
-                                   rt->destination.lat, rt->destination.lon,
-                                   ac->lat, ac->lon);
+        double prog = ui_isoms_route_progress(rt, ac->lat, ac->lon);
         double remaining = geo_haversine_km(ac->lat, ac->lon,
                                             rt->destination.lat, rt->destination.lon);
         char tail[64];

@@ -18,6 +18,7 @@ void ui_list_refresh(void);      /* redraw the rows of the plane list */
  * also leave the current view for the detail view. */
 void ui_show_isoms(uint32_t no, bool to_detail);
 void ui_isoms_refresh(void);     /* the selected Isoms flight moved or landed */
+void ui_clear_isoms(void);       /* back to the nearest aircraft when one is selected */
 void ui_prewarm_ambient(void);   /* boot-time screensaver map prefetch */
 void ui_apply_brightness(void); /* re-apply settings brightness after bl_on */
 void ui_toast(const char *text);          /* 2s bottom-center notice, any task */

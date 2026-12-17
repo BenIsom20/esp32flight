@@ -43,13 +43,12 @@ static double s_try_km;       /* reach of the stored set */
 static int64_t s_fetched;     /* epoch seconds of the stored set, 0 unknown */
 static bool s_cache_tried;
 static volatile bool s_busy;  /* a fetch task is running */
-static int s_version;
 
 /* ---------- which airspaces, and their labels ---------- */
 
 typedef struct {
     const char *name;   /* tile "type" attribute */
-    int         code;   /* openAIP numeric type, picks the colour */
+    int         code;   /* openAIP numeric type, picks the color */
     const char *tag;
 } asp_kind_t;
 
@@ -870,7 +869,6 @@ static void cache_load(const char *key, double lat, double lon, double max_km)
     if (buf == NULL) return;
     size_t len = cache_read(buf, CACHE_BUDGET);
     if (len > 0 && cache_decode(buf, len, key, lat, lon, max_km)) {
-        s_version++;
         s_ok = true;
         strlcpy(s_try_key, key, sizeof(s_try_key));
         ESP_LOGI(TAG, "%d airspace outlines from the stored copy", s_count);
@@ -1026,7 +1024,6 @@ static void fetch_task(void *arg)
             s_asp[i] = cands[i].asp;
         }
         s_count = cand_n;
-        s_version++;
         ESP_LOGI(TAG, "%d airspace outlines from %d/%d tiles (z%d, within %.0f km) in %d ms",
                  cand_n, tiles_ok, nt, z, max_km,
                  (int)((esp_timer_get_time() - t0) / 1000));
@@ -1053,11 +1050,6 @@ out:
 int airspace_count(void)
 {
     return s_count;
-}
-
-int airspace_version(void)
-{
-    return s_count > 0 ? s_version : 0;
 }
 
 const airspace_t *airspace_get(int idx)

@@ -24,8 +24,8 @@
 #include "telegram.h"
 #include "faflight.h"
 #include "input_ctl.h"
+#include "isoms.h"
 #include "airports.h"
-#include "airspace.h"
 #include "ui.h"
 #include "ui_settings.h"
 #include "ui_slides.h"
@@ -238,10 +238,6 @@ static const char INDEX_HTML[] =
 "<div class='help'>Radar and sky map show planes up to the screen edges, not just inside your radius. Lists, alerts and stats always count your radius only. Off downloads less data.</div></div>"
 "<div><label>Airport tags on maps</label><select id='c_map_airports'><option value='1'>on (default)</option><option value='0'>off</option></select>"
 "<div class='help'>Tappable airport codes on the radar map and the sky screensaver.</div></div>"
-"<div><label>Satellites you can see</label><select id='c_sat_enabled'><option value='0'>off (default)</option><option value='1'>on</option></select>"
-"<div class='help'>Bright satellites over your sky after dusk, computed on the device from CelesTrak data; a push a few minutes before a high ISS, Tiangong or Hubble pass.</div></div>"
-"<div><label>Aurora alerts</label><select id='c_aurora_enabled'><option value='0'>off (default)</option><option value='1'>on</option></select>"
-"<div class='help'>Watches the planetary K index from NOAA and sends a push when the aurora could reach your horizon after dark.</div></div>"
 "<div><label>Screensaver style</label><select id='c_amb_style'><option value='0'>sky map</option><option value='1'>retro radar</option></select></div>"
 "<div><label>Labels on the sky screensaver</label><select id='c_amb_no_labels'><option value='0'>callsign labels (default)</option><option value='1'>planes only</option></select>"
 "<div class='help'>Planes only keeps the map clear near busy airports; tap a plane for its details.</div></div>"
@@ -267,45 +263,33 @@ static const char INDEX_HTML[] =
 "<div class='cfgcard'><h4>Layers and extra objects</h4><div class='grid2'>"
 "<div><label>Airspace zones (openAIP)</label><select id='c_airspace_enabled'><option value='0'>off</option><option value='1'>on</option></select>"
 "<div class='help'>CTR, TMA and danger zone outlines on the radar map. Needs an openAIP key (Integrations).</div></div>"
-"<div><label>Airspace on this map</label><select id='c_airspace_web'><option value='1'>on (default)</option><option value='0'>off</option></select>"
-"<div class='help'>Draws the airspace outlines on the web panel map too (when airspace zones are on).</div></div>"
 "<div><label>Airspace on screensaver</label><select id='c_airspace_amb'><option value='0'>off (default)</option><option value='1'>on</option></select>"
 "<div class='help'>Draws them on the sky map screensaver as well.</div></div>"
-"<div><label>ISS on the radar</label><select id='c_iss_enabled'><option value='0'>off</option><option value='1'>on</option></select>"
-"<div class='help'>The Space Station as a radar object when its track crosses your area, with an above-horizon indicator.</div></div>"
 "<div><label>Weather balloons (SondeHub)</label><select id='c_sonde_enabled'><option value='0'>off</option><option value='1'>on</option></select>"
 "<div class='help'>Radiosondes tracked by the SondeHub community within 250 km.</div></div>"
-"<div><label>TAF airport forecast</label><select id='c_taf_enabled'><option value='0'>off</option><option value='1'>on</option></select>"
-"<div class='help'>Terminal forecast for the nearest airport, shown next to the METAR.</div></div>"
 "</div></div>"
 "<div class='cfgcard'><h4>Family messages (Isoms airline)</h4><div class='grid2'>"
 "<div><label>Telegram bot token</label><input id='c_tg_token' type='password' autocomplete='new-password' placeholder='empty = keep current'>"
 "<div class='help'>Make a bot with @BotFather in Telegram and paste its token. A single space switches the messages off.</div></div>"
 "<div><label>Approved senders</label><input id='c_tg_senders' maxlength='255' placeholder='123456789=Mom, 987654321=Dad'>"
 "<div class='help'>Telegram ID=name, separated by commas. Anyone who writes to the bot and is not listed gets told their ID; it also shows below.</div></div>"
-"<div><label>Isoms International (lat, lon)</label><input id='c_isoms_from' maxlength='23' placeholder='empty = made up'>"
+"<div><label>Isoms International (lat, lon)</label><input id='c_isoms_from' maxlength='23' placeholder='empty = Appleton, WI'>"
 "<div class='help'>Where the message flights take off.</div></div>"
 "<div><label>Status</label><div class='help' id='tg_status'></div></div>"
 "</div></div>"
 "<div class='cfgcard'><h4>Alerts</h4><div class='grid2'>"
-"<div><label>ntfy.sh topic (push to your phone)</label><input id='c_ntfy_topic' placeholder='my-secret-cadar-8341'>"
-"<div class='help'>Free push notifications, no account needed. 1) Install the ntfy app (ntfy.sh). 2) Subscribe to a topic name you invent. 3) Enter the same name here. Alerts: emergency squawks, watchlist, flyovers.</div></div>"
 "<div><label>Flyover (CPA) alerts</label><select id='c_cpa_alerts'><option value='0'>off</option><option value='1'>on</option></select>"
-"<div class='help'>Screen banner plus push a few minutes before an aircraft passes within 5 km of you.</div></div>"
+"<div class='help'>Screen banner a few minutes before an aircraft passes within 5 km of you.</div></div>"
 "<div><label>Flyover alert scope</label><select id='c_cpa_all'><option value='0'>interesting aircraft only</option><option value='1'>all aircraft</option></select>"
 "<div class='help'>Interesting = military, notable heavies and your watchlist (default). All = every aircraft; can be noisy under a busy approach path.</div></div>"
 "<div><label>Watchlist</label><input id='c_watch_regs' placeholder='SP-LR,RCH,A388'>"
-"<div class='help'>Comma-separated registration or callsign prefixes: highlighted in gold and push-notified.</div></div>"
-"<div><label>Webhook URL</label><input id='c_webhook_url' placeholder='https://n8n.example.com/hook/abc'>"
-"<div class='help'>Every alert POSTs JSON {source, title, message} to this address (Node-RED, n8n, Discord/Slack bridges).</div></div>"
+"<div class='help'>Comma-separated registration or callsign prefixes: highlighted in gold and logged as alerts.</div></div>"
 "</div></div>"
 "<div class='cfgcard'><h4>Display</h4><div class='grid2'>"
 "<div><label>Brighter map tiles</label><select id='c_map_light'><option value='0'>off</option><option value='1'>on</option></select>"
 "<div class='help'>Lifts the dark map style for readability. New tiles only; the device reloads its map after a restart.</div></div>"
 "<div><label>Map on retro radar</label><select id='c_retro_map'><option value='0'>off</option><option value='1'>on</option></select>"
-"<div class='help'>Your map under the sweep: coastlines on CARTO tiles, a phosphor rendering on OpenStreetMap or a custom server.</div></div>"
-"<div><label>Smooth aircraft motion</label><select id='c_smooth_motion'><option value='0'>off (default)</option><option value='1'>on</option></select>"
-"<div class='help'>Smoothly interpolates positions between polls (FR24 style, ~8 s behind live).</div></div>"
+"<div class='help'>Your map under the sweep as a green phosphor rendering.</div></div>"
 "<div><label>Wake-up display</label><select id='c_wake_display'><option value='0'>off (default)</option><option value='1'>on</option></select>"
 "<div class='help'>Keeps the screen dark until a plane enters the wake radius (shows Radar), then sleeps again when clear. Tap to wake; re-arms after 30 s idle.</div></div>"
 "<div><label>Wake radius (nautical miles, 1-250)</label><input id='c_wake_radius_nm' type='number' min='1' max='250'>"
@@ -327,8 +311,6 @@ static const char INDEX_HTML[] =
 "<div class='help'>Full-screen map of your area after this many idle minutes. Tap to return.</div></div>"
 "<div><label>Family photos on the idle screen</label><select id='c_idle_mode'><option value='0'>off, map only (default)</option><option value='1'>photos left, map right</option></select>"
 "<div class='help'>Photos the family sends to the bot, once their flight has been opened. The heart on a photo keeps it when room is made for new ones.</div></div>"
-"<div><label>Photo flight time (minutes)</label><input id='c_photo_flight_min' type='number' min='1' max='60'>"
-"<div class='help'>How long a new photo takes to land. Normally 15; set 1 to test.</div></div>"
 "<div><label>Screensaver schedule</label><select id='c_amb_sched'><option value='0'>any time (default)</option><option value='1'>only between the hours below</option></select>"
 "<div class='help'>Outside these hours the radar stays up, and the screensaver closes when the window ends.</div></div>"
 "<div><label>Screensaver from</label><input id='c_amb_from' type='time'></div>"
@@ -340,23 +322,12 @@ static const char INDEX_HTML[] =
 "<div><label>Night until</label><input id='c_night_end' type='time'></div>"
 "</div></div>"
 "<div class='cfgcard'><h4>Integrations</h4><div class='grid2'>"
-"<div><label>MQTT broker (Home Assistant)</label><input id='c_mqtt_uri' placeholder='mqtt://user:pass@192.168.1.10:1883'>"
-"<div class='help'>Sensors appear automatically in Home Assistant via MQTT discovery.</div></div>"
 "<div><label>FlightAware AeroAPI key</label><input id='c_fa_key'>"
 "<div class='help'>Optional and billed per call by FlightAware. Adds exact flight numbers and live routes for the selected or nearest airliner.</div></div>"
 "<div><label>FlightAware calls per month (budget)</label><input id='c_fa_limit' type='number' min='10' max='20000'>"
 "<div class='help' id='fa_usage'>Lookups stop when the budget is used and spread evenly over the month. 900 stays inside the free Personal credit.</div></div>"
 "<div><label>openAIP API key</label><input id='c_openaip_key'>"
 "<div class='help'>Free account at openaip.net; powers the airspace zone layer.</div></div>"
-"<div><label>airplanes.live API key</label><input id='c_apl_key'>"
-"<div class='help'>airplanes.live now answers only with a key, which its feeders get. With one it joins adsb.lol and adsb.fi as a third aircraft source.</div></div>"
-"<div><label>CARTO basemaps key</label><input id='c_carto_key' placeholder='blank = OSM with built-in dark style'>"
-"<div class='help'>Blank: OpenStreetMap tiles restyled dark on the device. With a free key from carto.com/basemaps/apikey: CARTO&#39;s native dark_all / light_all.</div></div>"
-"<div><label>Custom tile URL template</label><input id='c_tile_url' placeholder='https://tiles.example.com/{z}/{x}/{y}.png'>"
-"<div class='help'>Overrides both. Any 256px {z}/{x}/{y} PNG tile server; tiles are shown as served, no restyling.</div></div>"
-"<div><label>Local ADS-B receiver (dump1090/readsb)</label><input id='c_local_adsb' placeholder='http://192.168.1.50:8080/data/aircraft.json'>"
-"<label>Use local receiver</label><select id='c_local_adsb_use'><option value='1'>on</option><option value='2'>on, plus internet sources</option><option value='0'>off (internet sources)</option></select>"
-"<div class='help'>Reads aircraft straight from your antenna instead of internet APIs; falls back automatically.</div></div>"
 "</div></div>"
 "<div class='cfgcard'><h4>Physical controls</h4>"
 "<div class='help'>Buttons and rotary encoders on a PCF8574 or MCP23017 I2C expander wired to the display bus, or on free GPIO pins where the board has any (Guition JC8048W550: 17 and 18) - issue #13. Custom decks can also call <code>POST /api/input {\"action\":\"zoom_in\"}</code> directly.</div>"
@@ -381,6 +352,9 @@ static const char INDEX_HTML[] =
 "<div class='sect'><h3>Alert history</h3>"
 "<div class='help'>Emergency squawks, watchlist hits and flyover predictions that triggered a notification.</div>"
 "<div class='tw'><table><tbody id='arows'></tbody></table></div></div>"
+"<div class='sect'><h3>Family messages</h3>"
+"<div class='help'>Isoms flights in the logbook, newest first. Delete takes the message and its photo off the device for good.</div>"
+"<div class='tw'><table><tbody id='mrows'></tbody></table></div></div>"
 "</div>"
 "<div id='t_api' class='tabpane'>"
 "<div class='sect api'><h3>HTTP API</h3>"
@@ -396,6 +370,8 @@ static const char INDEX_HTML[] =
 "<pre>curl -X POST http://cadar.local/api/config -d '{\"radius_nm\":80,\"theme\":3}'</pre></dd>"
 "<dt>GET /api/log</dt>"
 "<dd>Spotting history, one aircraft per line, tab-separated: unix epoch, ICAO hex, callsign, type, airline. Rotates at about 256 KB (current + previous file are concatenated).</dd>"
+"<dt>GET /api/messages</dt>"
+"<dd>The Isoms logbook, newest first: no, flight, sender, dep (unix epoch), state, photo, fav, and the first words of opened ones. <code>POST {\"delete\":no}</code> deletes one with its photo.</dd>"
 "<dt>GET /api/airport?code=EPGD</dt>"
 "<dd>Airport lookup in the onboard OurAirports database, ICAO or IATA: <code>{icao, iata, city, lat, lon}</code>. Device build only.</dd>"
 "<dt>GET /screen.bmp</dt>"
@@ -405,8 +381,6 @@ static const char INDEX_HTML[] =
 "<dt>POST /ota</dt>"
 "<dd>Firmware update: send the raw OTA .bin as the request body. Returns 403 unless updates are unlocked in the on-device settings (System tab; the switch re-locks on every restart)."
 "<pre>curl --data-binary @esp32flight-ota.bin http://cadar.local/ota</pre></dd>"
-"<dt>Webhook payload</dt>"
-"<dd>On every alert (emergency squawk, watchlist, flyover) the device POSTs to your webhook URL: <code>{\"source\":\"esp32flight\",\"title\":\"...\",\"message\":\"...\"}</code></dd>"
 "</dl></div>"
 "</div>"
 "</div>"
@@ -420,7 +394,16 @@ static const char INDEX_HTML[] =
 "document.getElementById('t_'+k).classList.toggle('on',k===n);"
 "document.getElementById('tb_'+k).classList.toggle('on',k===n);});"
 "if(n==='live'&&map)setTimeout(()=>map.invalidateSize(),50);"
-"if(n==='hist'){loadHist();loadAlerts();}}"
+"if(n==='hist'){loadHist();loadAlerts();loadMsgs();}}"
+"const esc=s=>String(s).replace(/[&<>\"']/g,c=>'&#'+c.charCodeAt(0)+';');"
+"async function loadMsgs(){try{const r=await fetch('/api/messages');const m=await r.json();"
+"document.getElementById('mrows').innerHTML=m.map(x=>`<tr><td class=dim>${new Date(x.dep*1000).toLocaleString()}</td>`+"
+"`<td><b>ISM${x.flight}</b> from ${esc(x.sender)}${x.photo?' \u{1F4F7}':''}${x.fav?' \u2665':''}</td>`+"
+"`<td>${x.text!==undefined?esc(x.text):`<i class=dim>${x.state}</i>`}</td>`+"
+"`<td><button onclick='delMsg(${x.no},${x.flight})'>Delete</button></td></tr>`).join('')||'<tr><td class=dim>no messages</td></tr>';}catch(e){}}"
+"async function delMsg(no,fl){if(!confirm(`Delete Isoms ${fl} and its photo? This cannot be undone.`))return;"
+"const r=await fetch('/api/messages',{method:'POST',body:JSON.stringify({delete:no})});"
+"if(!r.ok)alert('Could not delete it');loadMsgs();}"
 "async function loadAlerts(){try{const r=await fetch('/api/alerts');const t=await r.text();"
 "document.getElementById('arows').innerHTML=t.trim().split('\\n').reverse().filter(l=>l)"
 ".slice(0,200).map(l=>{const p=l.split('\t');"
@@ -460,15 +443,7 @@ static const char INDEX_HTML[] =
 "else if(f.spr===6)b=`<circle cx='5.5' cy='5.5' r='3.4' fill='${c}'/><circle cx='18.5' cy='5.5' r='3.4' fill='${c}'/><circle cx='5.5' cy='18.5' r='3.4' fill='${c}'/><circle cx='18.5' cy='18.5' r='3.4' fill='${c}'/><rect x='9' y='9' width='6' height='6' rx='1.5' fill='${c}'/>`;"
 "else b=`<path d='${f.spr===4?GLIDP:PLANEP}' fill='${c}'/>`;"
 "return[`<svg width='${s}' height='${s}' viewBox='0 0 24 24' style='transform:rotate(${rot}deg);filter:drop-shadow(0 0 2px #000)'>${b}</svg>`,s];}"
-"let aspL=null,aspVer=0;"
-"function aspCol(t){return t===4||t===36?'#e06666':[7,26,13,14].includes(t)?'#6fa8dc':'#e6b34d';}"
-"function loadAsp(v){aspVer=v;if(!aspL)aspL=L.layerGroup().addTo(map);aspL.clearLayers();if(!v)return;"
-"fetch('/api/airspace').then(r=>r.json()).then(a=>{if(aspVer!==v)return;a.forEach(s=>{"
-"const o={color:aspCol(s.ty),weight:1.5,dashArray:'5 4',opacity:.85,fill:false};"
-"(s.c?L.polygon(s.p,o):L.polyline(s.p,o)).bindTooltip(`${s.n} (${s.t})`,{sticky:true}).addTo(aspL);});})"
-".catch(()=>{aspVer=-1;});}"
 "function drawMap(d){if(!d.lat)return;ensureMap(d.lat,d.lon,d.radius_km||100);"
-"if(map&&(d.asp_ver||0)!==aspVer)loadAsp(d.asp_ver||0);"
 "if(!layer)return;redraw=true;layer.clearLayers();mks={};"
 "(d.flights||[]).forEach(f=>{if(f.lat===undefined)return;"
 "const[ih,s]=icoHtml(f);"
@@ -483,8 +458,6 @@ static const char INDEX_HTML[] =
 "m.on('popupclose',()=>{if(!redraw&&selHex===f.hex){clearRoute();hiRow(null);}});"
 "m.bindTooltip(f.callsign,{permanent:false}).bindPopup(t);});"
 "redraw=false;"
-"if(d.iss)L.circleMarker([d.iss.lat,d.iss.lon],{radius:8,color:'#9be8ff',weight:2,fillOpacity:.5})"
-".addTo(layer).bindPopup(`<b>ISS</b><br>${d.iss.alt_km} km \u00B7 elev ${d.iss.elev_deg}\u00B0`);"
 "(d.sondes||[]).forEach(sn=>L.circleMarker([sn.lat,sn.lon],{radius:6,color:'#ffb347',weight:2,fillOpacity:.5})"
 ".addTo(layer).bindPopup(`<b>${sn.type||'sonde'} ${sn.serial}</b><br>${(sn.alt_m/1000).toFixed(1)} km ${sn.vel_v>=0?'\u2191':'\u2193'}`));}"
 "let tempF=false;"
@@ -492,10 +465,10 @@ static const char INDEX_HTML[] =
 "const r=await fetch('/api/state');const d=await r.json();metric=!!d.metric;lastd=d;"
 "let w=d.weather?` &nbsp;|&nbsp; ${tempF?Math.round(d.weather.temp_c*9/5+32)+'\\u00B0F':d.weather.temp_c+'\\u00B0C'} ${d.weather.desc}, wind ${d.weather.wind_kmh} km/h`:'';"
 "const n=d.net||{};"
-"document.getElementById('hdr').innerHTML=`${d.city||''} (${(+d.lat).toFixed(3)}, ${(+d.lon).toFixed(3)}), radius ${d.radius_km} km${w}`+((d.sky&&d.sky.line)?`<br><span style='font-size:12px'>${d.sky.line}</span>`:'')+((d.stats&&d.stats.metar)?`<br><span style='font-family:ui-monospace,monospace;font-size:12px'>${d.stats.metar}${(d.stats.taf?`<br>${d.stats.taf}`:'')}</span>`:'');"
+"document.getElementById('hdr').innerHTML=`${d.city||''} (${(+d.lat).toFixed(3)}, ${(+d.lon).toFixed(3)}), radius ${d.radius_km} km${w}`+((d.sky&&d.sky.line)?`<br><span style='font-size:12px'>${d.sky.line}</span>`:'')+((d.stats&&d.stats.metar)?`<br><span style='font-family:ui-monospace,monospace;font-size:12px'>${d.stats.metar}</span>`:'');"
 "const s=d.stats||{};if(s.version)document.getElementById('ver').textContent='v'+s.version;document.getElementById('cards').innerHTML="
 "`<div class='card'>Network<b>${n.ssid?`${n.ssid} ${n.rssi||''} dBm`:location.host}</b>${[n.ip,n.mdns,n.heap_int?`RAM ${Math.round(n.heap_int/1024)} KB`:'',s.version?`v${s.version}`:''].filter(Boolean).join(' \\u00B7 ')}</div>`+"
-"`<div class='card'>Unique aircraft<b>${s.unique_aircraft||0}</b></div>`+"
+"`<div class='card'>Unique planes this week<b>${s.unique_aircraft||0}</b></div>`+"
 "`<div class='card'>Max altitude<b>${grp(s.max_alt_ft||0)} ft</b></div>`+"
 "`<div class='card'>Fastest<b>${s.max_gs_kt||0} kt</b></div>`+"
 "`<div class='card'>Farthest<b>${s.max_dist_km||0} km (${s.max_dist_callsign||'-'})</b></div>`+"
@@ -620,10 +593,9 @@ static const char INDEX_HTML[] =
 "if(c.fa_used!=null)document.getElementById('fa_usage').textContent=`Used this month: ${c.fa_used} of ${c.fa_limit} calls, about $${(c.fa_used*0.005).toFixed(2)} at list price. Lookups stop at the budget and are spread evenly over the month; 900 stays inside the free Personal credit.`;"
 "favs=(c.favs||[]).map(f=>f&&f.name?f:{});favRender();"
 "inParse(c.input_map||'');"
-"if(c.local_adsb_use&&c.local_merge)document.getElementById('c_local_adsb_use').value='2';"
 "document.getElementById('cfgsave').disabled=false;}catch(e){}}"
 "async function saveCfg(){const c={};"
-"['ssid','pass','web_pass','ntfy_topic','mqtt_uri','fa_key','watch_regs','webhook_url','local_adsb','filter_airport','openaip_key','apl_key','carto_key','tile_url','tg_token','tg_senders','isoms_from'].forEach(k=>{const v=document.getElementById('c_'+k).value;if((k!=='pass'&&k!=='web_pass'&&k!=='tg_token')||v)c[k]=v;});"
+"['ssid','pass','web_pass','fa_key','watch_regs','filter_airport','openaip_key','tg_token','tg_senders','isoms_from'].forEach(k=>{const v=document.getElementById('c_'+k).value;if((k!=='pass'&&k!=='web_pass'&&k!=='tg_token')||v)c[k]=v;});"
 "c.cpa_alerts=document.getElementById('c_cpa_alerts').value==='1';"
 "c.cpa_all=document.getElementById('c_cpa_all').value==='1';"
 "c.filter_apt_exclude=document.getElementById('c_filter_apt_exclude').value==='1';"
@@ -650,22 +622,16 @@ static const char INDEX_HTML[] =
 "c.show_trails=document.getElementById('c_show_trails').value==='1';"
 "c.wide_traffic=document.getElementById('c_wide_traffic').value==='1';"
 "c.map_airports=document.getElementById('c_map_airports').value==='1';"
-"c.sat_enabled=document.getElementById('c_sat_enabled').value==='1';"
-"c.aurora_enabled=document.getElementById('c_aurora_enabled').value==='1';"
-"c.airspace_web=document.getElementById('c_airspace_web').value==='1';"
 "c.airspace_amb=document.getElementById('c_airspace_amb').value==='1';"
 "c.map_light=document.getElementById('c_map_light').value==='1';"
 "c.retro_map=document.getElementById('c_retro_map').value==='1';"
-"c.smooth_motion=document.getElementById('c_smooth_motion').value==='1';"
 "c.wake_display=document.getElementById('c_wake_display').value==='1';"
 "c.wake_radius_nm=+document.getElementById('c_wake_radius_nm').value||5;"
 "c.clock_12h=document.getElementById('c_clock_12h').value==='1';"
 "c.brightness_ctl=document.getElementById('c_brightness_ctl').value==='1';"
 "c.brightness=Math.min(100,Math.max(5,+document.getElementById('c_brightness').value||100));"
-"c.photo_flight_min=+document.getElementById('c_photo_flight_min').value||15;"
 "c.input_map=inSerialize();"
-"{const lv=document.getElementById('c_local_adsb_use').value;c.local_adsb_use=lv!=='0';c.local_merge=lv==='2';}"
-"['taf','iss','sonde','airspace'].forEach(k=>c[k+'_enabled']=document.getElementById('c_'+k+'_enabled').value==='1');"
+"['sonde','airspace'].forEach(k=>c[k+'_enabled']=document.getElementById('c_'+k+'_enabled').value==='1');"
 "['metric_units','metar_decoded','follow_mode','temp_f'].forEach(k=>c[k]=document.getElementById('c_'+k).value==='1');"
 "c.favs=favs.map(f=>f&&f.name?f:{name:'',lat:0,lon:0});"
 "['amb_style','idle_mode'].forEach(k=>c[k]=+document.getElementById('c_'+k).value);"
@@ -819,19 +785,13 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "brightness_ctl", c->brightness_ctl);
     cJSON_AddBoolToObject(root, "map_light", c->map_light);
     cJSON_AddBoolToObject(root, "retro_map", c->retro_map);
-    cJSON_AddBoolToObject(root, "smooth_motion", c->smooth_motion);
     cJSON_AddBoolToObject(root, "wake_display", c->wake_display);
     cJSON_AddNumberToObject(root, "wake_radius_nm", c->wake_radius_nm);
     cJSON_AddBoolToObject(root, "wide_traffic", c->wide_traffic);
     cJSON_AddBoolToObject(root, "map_airports", c->map_airports);
-    cJSON_AddBoolToObject(root, "sat_enabled", c->sat_enabled);
-    cJSON_AddBoolToObject(root, "aurora_enabled", c->aurora_enabled);
-    cJSON_AddBoolToObject(root, "airspace_web", c->airspace_web);
     cJSON_AddBoolToObject(root, "airspace_amb", c->airspace_amb);
-    cJSON_AddStringToObject(root, "apl_key", c->apl_key);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     cJSON_AddNumberToObject(root, "idle_mode", c->idle_mode);
-    cJSON_AddNumberToObject(root, "photo_flight_min", c->photo_flight_min);
     {
         int used, limit;
         faflight_usage(&used, &limit);
@@ -849,14 +809,8 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "amb_from_min", c->amb_from_min);
     cJSON_AddNumberToObject(root, "amb_to_min", c->amb_to_min);
     cJSON_AddNumberToObject(root, "theme", c->theme);
-    cJSON_AddStringToObject(root, "ntfy_topic", c->ntfy_topic);
-    cJSON_AddStringToObject(root, "mqtt_uri", c->mqtt_uri);
     cJSON_AddStringToObject(root, "fa_key", c->fa_key);
     cJSON_AddStringToObject(root, "watch_regs", c->watch_regs);
-    cJSON_AddStringToObject(root, "webhook_url", c->webhook_url);
-    cJSON_AddStringToObject(root, "local_adsb", c->local_adsb);
-    cJSON_AddBoolToObject(root, "local_adsb_use", c->local_adsb_use);
-    cJSON_AddBoolToObject(root, "local_merge", c->local_merge);
     /* the token itself only leaves the device in a backup */
     cJSON_AddBoolToObject(root, "tg_token_set", c->tg_token[0] != '\0');
     cJSON_AddStringToObject(root, "tg_senders", c->tg_senders);
@@ -876,13 +830,9 @@ static esp_err_t config_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "filter_apt_exclude", c->filter_apt_exclude);
     cJSON_AddNumberToObject(root, "alt_min_ft", c->alt_min_ft);
     cJSON_AddNumberToObject(root, "alt_max_ft", c->alt_max_ft);
-    cJSON_AddBoolToObject(root, "taf_enabled", c->taf_enabled);
-    cJSON_AddBoolToObject(root, "iss_enabled", c->iss_enabled);
     cJSON_AddBoolToObject(root, "sonde_enabled", c->sonde_enabled);
     cJSON_AddBoolToObject(root, "airspace_enabled", c->airspace_enabled);
     cJSON_AddStringToObject(root, "openaip_key", c->openaip_key);
-    cJSON_AddStringToObject(root, "carto_key", c->carto_key);
-    cJSON_AddStringToObject(root, "tile_url", c->tile_url);
     cJSON_AddStringToObject(root, "input_map", c->input_map);
     cJSON_AddBoolToObject(root, "metric_units", c->metric_units);
     cJSON_AddBoolToObject(root, "temp_f", c->temp_f);
@@ -927,18 +877,10 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddStringToObject(root, "tg_token", c->tg_token);
     cJSON_AddStringToObject(root, "tg_senders", c->tg_senders);
     cJSON_AddStringToObject(root, "isoms_from", c->isoms_from);
-    cJSON_AddStringToObject(root, "ntfy_topic", c->ntfy_topic);
-    cJSON_AddStringToObject(root, "mqtt_uri", c->mqtt_uri);
     cJSON_AddStringToObject(root, "fa_key", c->fa_key);
     cJSON_AddStringToObject(root, "watch_regs", c->watch_regs);
-    cJSON_AddStringToObject(root, "webhook_url", c->webhook_url);
-    cJSON_AddStringToObject(root, "local_adsb", c->local_adsb);
-    cJSON_AddBoolToObject(root, "local_adsb_use", c->local_adsb_use);
-    cJSON_AddBoolToObject(root, "local_merge", c->local_merge);
     cJSON_AddStringToObject(root, "filter_airport", c->filter_airport);
     cJSON_AddStringToObject(root, "openaip_key", c->openaip_key);
-    cJSON_AddStringToObject(root, "carto_key", c->carto_key);
-    cJSON_AddStringToObject(root, "tile_url", c->tile_url);
     cJSON_AddStringToObject(root, "input_map", c->input_map);
     cJSON_AddBoolToObject(root, "fixed", c->use_fixed_loc);
     cJSON_AddNumberToObject(root, "lat", c->lat);
@@ -953,19 +895,13 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddBoolToObject(root, "brightness_ctl", c->brightness_ctl);
     cJSON_AddBoolToObject(root, "map_light", c->map_light);
     cJSON_AddBoolToObject(root, "retro_map", c->retro_map);
-    cJSON_AddBoolToObject(root, "smooth_motion", c->smooth_motion);
     cJSON_AddBoolToObject(root, "wake_display", c->wake_display);
     cJSON_AddNumberToObject(root, "wake_radius_nm", c->wake_radius_nm);
     cJSON_AddBoolToObject(root, "wide_traffic", c->wide_traffic);
     cJSON_AddBoolToObject(root, "map_airports", c->map_airports);
-    cJSON_AddBoolToObject(root, "sat_enabled", c->sat_enabled);
-    cJSON_AddBoolToObject(root, "aurora_enabled", c->aurora_enabled);
-    cJSON_AddBoolToObject(root, "airspace_web", c->airspace_web);
     cJSON_AddBoolToObject(root, "airspace_amb", c->airspace_amb);
-    cJSON_AddStringToObject(root, "apl_key", c->apl_key);
     cJSON_AddNumberToObject(root, "amb_style", c->amb_style);
     cJSON_AddNumberToObject(root, "idle_mode", c->idle_mode);
-    cJSON_AddNumberToObject(root, "photo_flight_min", c->photo_flight_min);
     cJSON_AddNumberToObject(root, "fa_limit", c->fa_limit);
     cJSON_AddBoolToObject(root, "pin_nearest", c->pin_nearest);
     cJSON_AddBoolToObject(root, "view_enabled", c->view_enabled);
@@ -989,8 +925,6 @@ static esp_err_t backup_get(httpd_req_t *req)
     cJSON_AddNumberToObject(root, "ambient_idle_min", c->ambient_idle_min);
     cJSON_AddNumberToObject(root, "alt_min_ft", c->alt_min_ft);
     cJSON_AddNumberToObject(root, "alt_max_ft", c->alt_max_ft);
-    cJSON_AddBoolToObject(root, "taf_enabled", c->taf_enabled);
-    cJSON_AddBoolToObject(root, "iss_enabled", c->iss_enabled);
     cJSON_AddBoolToObject(root, "sonde_enabled", c->sonde_enabled);
     cJSON_AddBoolToObject(root, "airspace_enabled", c->airspace_enabled);
     cJSON_AddBoolToObject(root, "metric_units", c->metric_units);
@@ -1047,12 +981,8 @@ static esp_err_t config_post(httpd_req_t *req)
     settings_t *c = settings_get();
     set_str_field(root, "ssid", c->wifi_ssid, sizeof(c->wifi_ssid));
     set_str_field(root, "pass", c->wifi_pass, sizeof(c->wifi_pass));
-    set_str_field(root, "ntfy_topic", c->ntfy_topic, sizeof(c->ntfy_topic));
-    set_str_field(root, "mqtt_uri", c->mqtt_uri, sizeof(c->mqtt_uri));
     set_str_field(root, "fa_key", c->fa_key, sizeof(c->fa_key));
     set_str_field(root, "watch_regs", c->watch_regs, sizeof(c->watch_regs));
-    set_str_field(root, "webhook_url", c->webhook_url, sizeof(c->webhook_url));
-    set_str_field(root, "local_adsb", c->local_adsb, sizeof(c->local_adsb));
     set_str_field(root, "web_pass", c->web_pass, sizeof(c->web_pass));
     set_str_field(root, "filter_airport", c->filter_airport, sizeof(c->filter_airport));
     const cJSON *j;
@@ -1074,19 +1004,9 @@ static esp_err_t config_post(httpd_req_t *req)
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "map_airports")))) {
         c->map_airports = cJSON_IsTrue(j);
     }
-    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "sat_enabled")))) {
-        c->sat_enabled = cJSON_IsTrue(j);
-    }
-    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "aurora_enabled")))) {
-        c->aurora_enabled = cJSON_IsTrue(j);
-    }
-    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "airspace_web")))) {
-        c->airspace_web = cJSON_IsTrue(j);
-    }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "airspace_amb")))) {
         c->airspace_amb = cJSON_IsTrue(j);
     }
-    set_str_field(root, "apl_key", c->apl_key, sizeof(c->apl_key));
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "clock_12h")))) {
         c->clock_12h = cJSON_IsTrue(j);
     }
@@ -1100,17 +1020,8 @@ static esp_err_t config_post(httpd_req_t *req)
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "map_light")))) {
         c->map_light = cJSON_IsTrue(j);
     }
-    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "local_adsb_use")))) {
-        c->local_adsb_use = cJSON_IsTrue(j);
-    }
-    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "local_merge")))) {
-        c->local_merge = cJSON_IsTrue(j);
-    }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "retro_map")))) {
         c->retro_map = cJSON_IsTrue(j);
-    }
-    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "smooth_motion")))) {
-        c->smooth_motion = cJSON_IsTrue(j);
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "wake_display")))) {
         c->wake_display = cJSON_IsTrue(j);
@@ -1126,9 +1037,6 @@ static esp_err_t config_post(httpd_req_t *req)
     }
     if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "idle_mode")))) {
         c->idle_mode = j->valueint != 0;
-    }
-    if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "photo_flight_min")))) {
-        c->photo_flight_min = j->valueint >= 1 && j->valueint <= 60 ? (uint8_t)j->valueint : 15;
     }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "hide_ground")))) {
         c->hide_ground = cJSON_IsTrue(j);
@@ -1169,12 +1077,6 @@ static esp_err_t config_post(httpd_req_t *req)
     if (cJSON_IsNumber((j = cJSON_GetObjectItem(root, "alt_max_ft")))) {
         c->alt_max_ft = (int)j->valuedouble;
     }
-    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "taf_enabled")))) {
-        c->taf_enabled = cJSON_IsTrue(j);
-    }
-    if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "iss_enabled")))) {
-        c->iss_enabled = cJSON_IsTrue(j);
-    }
     if (cJSON_IsBool((j = cJSON_GetObjectItem(root, "sonde_enabled")))) {
         c->sonde_enabled = cJSON_IsTrue(j);
     }
@@ -1182,8 +1084,6 @@ static esp_err_t config_post(httpd_req_t *req)
         c->airspace_enabled = cJSON_IsTrue(j);
     }
     set_str_field(root, "openaip_key", c->openaip_key, sizeof(c->openaip_key));
-    set_str_field(root, "carto_key", c->carto_key, sizeof(c->carto_key));
-    set_str_field(root, "tile_url", c->tile_url, sizeof(c->tile_url));
     set_str_field(root, "tg_token", c->tg_token, sizeof(c->tg_token));
     if (c->tg_token[0] == ' ') {
         c->tg_token[0] = '\0';   /* the panel's way to remove it */
@@ -1316,48 +1216,58 @@ static esp_err_t log_get(httpd_req_t *req)
     return ESP_OK;
 }
 
-/* Airspace outlines for the panel map, streamed piece by piece:
- * [{"t":"CTR D","n":"NAME","ty":4,"c":1,"p":[[lat,lon],...]},...] */
-static esp_err_t airspace_api_get(httpd_req_t *req)
+/* The Isoms logbook; POST {"delete": no} takes one away */
+static esp_err_t messages_req(httpd_req_t *req)
 {
     AUTH_GUARD(req);
-    httpd_resp_set_type(req, "application/json");
-    char *buf = malloc(2048);
-    if (buf == NULL) {
-        return httpd_resp_send(req, "[]", 2);
+    if (req->method == HTTP_POST) {
+        char body[64];
+        int n = httpd_req_recv(req, body, sizeof(body) - 1);
+        body[n > 0 ? n : 0] = '\0';
+        cJSON *root = cJSON_Parse(body);
+        const cJSON *j = cJSON_GetObjectItem(root, "delete");
+        bool ok = cJSON_IsNumber(j) && j->valuedouble >= 1 && isoms_delete((uint32_t)j->valuedouble);
+        cJSON_Delete(root);
+        if (!ok) {
+            return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "no such message");
+        }
+        return httpd_resp_sendstr(req, "deleted");
     }
-    httpd_resp_send_chunk(req, "[", 1);
-    int n = airspace_count();
+    isoms_flight_t *f = heap_caps_malloc(ISOMS_MAX * sizeof(*f), MALLOC_CAP_SPIRAM);
+    if (f == NULL) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no memory");
+    }
+    int n = isoms_list(f, ISOMS_MAX, false);
+    cJSON *arr = cJSON_CreateArray();
     for (int i = 0; i < n; i++) {
-        const airspace_t *a = airspace_get(i);
-        if (a == NULL) {
-            break;
-        }
-        char name[48];
-        size_t o = 0;
-        for (const char *c = a->name; *c && o < sizeof(name) - 2; c++) {
-            if (*c == '"' || *c == '\\') {
-                name[o++] = '\\';
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddNumberToObject(o, "no", f[i].no);
+        cJSON_AddNumberToObject(o, "flight", isoms_flight_number(f[i].no));
+        cJSON_AddStringToObject(o, "sender", f[i].sender);
+        cJSON_AddNumberToObject(o, "dep", (double)f[i].dep);
+        cJSON_AddStringToObject(o, "state", f[i].state == ISOMS_AIR ? "in the air"
+                                            : f[i].state == ISOMS_LANDED ? "sealed" : "opened");
+        cJSON_AddBoolToObject(o, "photo", f[i].photo);
+        cJSON_AddBoolToObject(o, "fav", f[i].fav);
+        char *text = f[i].state == ISOMS_OPENED ? isoms_text(f[i].no) : NULL;
+        if (text != NULL) {
+            size_t k = strlen(text) > 80 ? 80 : strlen(text);
+            while (k > 0 && ((unsigned char)text[k] & 0xC0) == 0x80) {
+                k--;   /* not in the middle of a character */
             }
-            name[o++] = (unsigned char)*c < 0x20 ? ' ' : *c;
+            text[k] = '\0';
+            cJSON_AddStringToObject(o, "text", text);
+            free(text);
         }
-        name[o] = '\0';
-        int len = snprintf(buf, 2048, "%s{\"t\":\"%s\",\"n\":\"%s\",\"ty\":%d,\"c\":%d,\"p\":[",
-                           i ? "," : "", a->tag, name, a->type, a->closed ? 1 : 0);
-        for (int k = 0; k < a->n_points && len < 2000; k++) {
-            len += snprintf(buf + len, 2048 - len, "%s[%.4f,%.4f]", k ? "," : "",
-                            a->lat[k], a->lon[k]);
-        }
-        len += snprintf(buf + len, 2048 - len, "]}");
-        if (httpd_resp_send_chunk(req, buf, len) != ESP_OK) {
-            free(buf);
-            return ESP_OK;
-        }
+        cJSON_AddItemToArray(arr, o);
     }
-    free(buf);
-    httpd_resp_send_chunk(req, "]", 1);
-    httpd_resp_send_chunk(req, NULL, 0);
-    return ESP_OK;
+    free(f);
+    char *out = cJSON_PrintUnformatted(arr);
+    cJSON_Delete(arr);
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t r = httpd_resp_sendstr(req, out != NULL ? out : "[]");
+    free(out);
+    return r;
 }
 
 static esp_err_t alerts_get(httpd_req_t *req)
@@ -1751,7 +1661,8 @@ void web_server_start(void)
         { .uri = "/api/backup", .method = HTTP_GET, .handler = backup_get },
         { .uri = "/api/log", .method = HTTP_GET, .handler = log_get },
         { .uri = "/api/alerts", .method = HTTP_GET, .handler = alerts_get },
-        { .uri = "/api/airspace", .method = HTTP_GET, .handler = airspace_api_get },
+        { .uri = "/api/messages", .method = HTTP_GET, .handler = messages_req },
+        { .uri = "/api/messages", .method = HTTP_POST, .handler = messages_req },
         { .uri = "/screen.bmp", .method = HTTP_GET, .handler = screen_get },
 #ifndef APKFLIGHT
         { .uri = "/view", .method = HTTP_GET, .handler = view_get },

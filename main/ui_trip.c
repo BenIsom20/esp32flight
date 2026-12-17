@@ -30,11 +30,14 @@ LV_IMG_DECLARE(img_isoms);
 #define F_14    UIFONT(&font_pl_14, &font_pl_8)
 
 static lv_obj_t *s_btn;
-static lv_obj_t *s_page, *s_kb, *s_f_left, *s_f_bar, *s_c_left, *s_c_bar, *s_c_msg;
+static lv_obj_t *s_page, *s_kb, *s_f_left, *s_f_bar, *s_c_msg;
 static lv_obj_t *s_time_lbl, *s_take, *s_flash, *s_amb_cd, *s_amb_clock;
+static lv_obj_t *s_cd_left[TRIP_CD_MAX];   /* time left on each board row */
+static uint32_t  s_cd_no[TRIP_CD_MAX];
 static lv_timer_t *s_flash_t;
-static uint32_t  s_take_no;      /* TRIP_FOCUS or TRIP_CD: what s_take is for */
+static uint32_t  s_take_no;      /* the trip s_take is for */
 static uint32_t  s_page_gen;
+static bool      s_cd_form;      /* the countdown card shows the form for a new one */
 
 /* what she is choosing; kept while the page is built anew */
 static int  s_focus_min = 25;
@@ -139,7 +142,8 @@ static void close_cb(lv_event_t *e)
     (void)e;
     if (s_page != NULL) {
         lv_obj_del_async(s_page);      /* from the events of its own buttons */
-        s_page = s_kb = s_f_left = s_f_bar = s_c_left = s_c_bar = s_c_msg = s_time_lbl = NULL;
+        s_page = s_kb = s_f_left = s_f_bar = s_c_msg = s_time_lbl = NULL;
+        memset(s_cd_left, 0, sizeof(s_cd_left));
     }
 }
 
@@ -217,23 +221,33 @@ static void ta_cb(lv_event_t *e)
 
 static void cd_cb(lv_event_t *e)
 {
-    if (lv_event_get_user_data(e) != NULL) {
-        trip_cd_stop();
-        build();
-        return;
-    }
     int64_t at = (days_from_civil(s_day.year, s_day.month, s_day.day) * 86400 +
                   s_minute * 60) - tz_off();
+    (void)e;
     if (s_reason[0] == '\0') {
         set_text(s_c_msg, "Write what it counts down to.");
-    } else if (!trip_cd_set(at, s_reason)) {
+    } else if (!trip_cd_add(at, s_reason)) {
         set_text(s_c_msg, now_s() == 0 ? "The clock is not set yet."
                                        : "Pick a day and time in the future.");
     } else {
         s_reason[0] = '\0';
+        s_cd_form = false;
         kb_close();
         build();
     }
+}
+
+static void cd_stop_cb(lv_event_t *e)
+{
+    trip_cd_stop((uint32_t)(uintptr_t)lv_event_get_user_data(e));
+    build();
+}
+
+static void cd_form_cb(lv_event_t *e)
+{
+    s_cd_form = lv_event_get_user_data(e) != NULL;
+    kb_close();
+    build();
 }
 
 static void build_focus(lv_obj_t *c)
@@ -242,10 +256,7 @@ static void build_focus(lv_obj_t *c)
     char buf[64];
     s_f_left = s_f_bar = NULL;
     if (trip_get(TRIP_FOCUS, &f)) {
-        double a, b, x, y;
-        const char *to = "";
-        trip_ends(TRIP_FOCUS, &a, &b, &x, &y, NULL, NULL, NULL, &to);
-        snprintf(buf, sizeof(buf), "Isoms %u to %s", isoms_flight_number(TRIP_FOCUS), to);
+        snprintf(buf, sizeof(buf), "Isoms %u, a loop over home", isoms_flight_number(TRIP_FOCUS));
         lv_obj_set_pos(label(c, F_16, COL_TEXT, buf), 0, UISY(34));
         s_f_left = label(c, F_BIG, COL_TEXT, "");
         lv_obj_align(s_f_left, LV_ALIGN_TOP_MID, 0, UISY(90));
@@ -259,7 +270,7 @@ static void build_focus(lv_obj_t *c)
         return;
     }
     lv_obj_t *d = label(c, F_14, COL_DIM,
-                        "Study while a plane flies from home. When it lands, take a break.");
+                        "Study while a plane flies a loop over home. When it lands, take a break.");
     lv_obj_set_width(d, LV_PCT(100));
     lv_label_set_long_mode(d, LV_LABEL_LONG_WRAP);
     lv_obj_set_pos(d, 0, UISY(32));
@@ -278,33 +289,66 @@ static void build_focus(lv_obj_t *c)
            UISY(52));
 }
 
-static void build_cd(lv_obj_t *c)
+/* the departure board: every countdown, soonest first */
+static void build_board(lv_obj_t *c, const uint32_t *no, int n)
 {
-    isoms_flight_t f;
-    char buf[96];
-    s_c_left = s_c_bar = s_c_msg = s_time_lbl = NULL;
-    if (trip_get(TRIP_CD, &f)) {
+    char buf[96], when[32];
+    for (int i = 0; i < n; i++) {
+        lv_obj_t *row = lv_obj_create(c);
+        lv_obj_set_pos(row, 0, UISY(36) + i * UISY(64));
+        lv_obj_set_size(row, LV_PCT(100), UISY(58));
+        lv_obj_set_style_bg_color(row, lv_color_hex(0x10141c), 0);
+        lv_obj_set_style_border_width(row, 0, 0);
+        lv_obj_set_style_radius(row, UISY(8), 0);
+        lv_obj_set_style_pad_all(row, UISY(6), 0);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_t *r = label(row, F_16, COL_GOLD, trip_cd_reason(no[i]));
+        lv_obj_set_width(r, UISX(250));
+        lv_label_set_long_mode(r, LV_LABEL_LONG_DOT);
         double a, b, x, y;
         const char *from = "";
-        trip_ends(TRIP_CD, &a, &b, &x, &y, NULL, &from, NULL, NULL);
-        snprintf(buf, sizeof(buf), "Isoms %u from %s", isoms_flight_number(TRIP_CD), from);
-        lv_obj_set_pos(label(c, F_16, COL_TEXT, buf), 0, UISY(34));
-        lv_obj_t *r = label(c, F_20, COL_GOLD, trip_cd_reason());
-        lv_obj_set_width(r, LV_PCT(100));
-        lv_label_set_long_mode(r, LV_LABEL_LONG_WRAP);
-        lv_obj_set_pos(r, 0, UISY(70));
-        s_c_left = label(c, F_BIG, COL_TEXT, "");
-        lv_obj_align(s_c_left, LV_ALIGN_TOP_MID, 0, UISY(150));
-        s_c_bar = bar(c, UISY(206));
-        char when[32];
-        ui_isoms_when(trip_cd_at(), when, sizeof(when));
-        snprintf(buf, sizeof(buf), "Lands in %s %s", isoms_home_name(), when);
-        lv_obj_set_pos(label(c, F_14, COL_DIM, buf), 0, UISY(232));
-        button(c, "Cancel countdown", false, cd_cb, 1, 0, UISY(320), LV_PCT(100), UISY(52));
+        trip_ends(no[i], &a, &b, &x, &y, NULL, &from, NULL, NULL);
+        ui_isoms_when(trip_cd_at(no[i]), when, sizeof(when));
+        snprintf(buf, sizeof(buf), "ISM%u from %s, %s", isoms_flight_number(no[i]), from, when);
+        lv_obj_t *d = label(row, F_14, lv_color_hex(0xb8c0cc), buf);
+        lv_obj_set_width(d, UISX(300));
+        lv_label_set_long_mode(d, LV_LABEL_LONG_DOT);
+        lv_obj_set_pos(d, 0, UISY(24));
+        s_cd_left[i] = label(row, F_20, lv_color_hex(0xffffff), "");
+        lv_obj_align(s_cd_left[i], LV_ALIGN_RIGHT_MID, -UISX(50), 0);
+        s_cd_no[i] = no[i];
+        lv_obj_t *x_btn = button(row, LV_SYMBOL_CLOSE, false, cd_stop_cb, (intptr_t)no[i], 0, 0,
+                                 UISX(40), UISY(40));
+        lv_obj_align(x_btn, LV_ALIGN_RIGHT_MID, 0, 0);
+    }
+    if (n < TRIP_CD_MAX) {
+        button(c, LV_SYMBOL_PLUS "  New countdown", true, cd_form_cb, 1, 0, UISY(320),
+               LV_PCT(100), UISY(52));
+    } else {
+        lv_obj_t *full = label(c, F_14, COL_DIM, "Four countdowns at most: cancel one for a new one.");
+        lv_obj_set_pos(full, 0, UISY(300));
+    }
+}
+
+static void build_cd(lv_obj_t *c)
+{
+    uint32_t no[TRIP_CD_MAX];
+    int n = trip_cd_list(no, TRIP_CD_MAX);
+    s_c_msg = s_time_lbl = NULL;
+    memset(s_cd_left, 0, sizeof(s_cd_left));
+    if (n == 0) {
+        s_cd_form = false;
+    }
+    if (n > 0 && !s_cd_form) {
+        build_board(c, no, n);
         return;
     }
+    if (n > 0) {
+        lv_obj_align(button(c, "Back", false, cd_form_cb, 0, 0, 0, UISX(90), UISY(36)),
+                     LV_ALIGN_TOP_RIGHT, 0, -UISY(4));
+    }
     lv_obj_t *ta = lv_textarea_create(c);
-    lv_obj_set_pos(ta, 0, UISY(32));
+    lv_obj_set_pos(ta, 0, UISY(36));
     lv_obj_set_size(ta, LV_PCT(100), UISY(44));
     lv_textarea_set_one_line(ta, true);
     lv_textarea_set_max_length(ta, TRIP_REASON_MAX - 1);
@@ -369,7 +413,7 @@ static void build(void)
     lv_obj_align(x, LV_ALIGN_TOP_RIGHT, -UISX(12), UISY(8));
 
     build_focus(card(UISX(12), UISX(300), "Focus flight"));
-    build_cd(card(UISX(324), UISX(464), "Countdown flight"));
+    build_cd(card(UISX(324), UISX(464), "Countdowns"));
     ui_trip_tick();
 }
 
@@ -432,8 +476,8 @@ static void take_cb(lv_event_t *e)
     (void)e;
     uint32_t no = s_take_no;
     take_close();
-    if (no == TRIP_CD) {
-        trip_cd_stop();
+    if (trip_is_cd(no)) {
+        trip_cd_stop(no);
     }
 }
 
@@ -460,16 +504,15 @@ static void take_show(uint32_t no)
     double a, b, x, y;
     const char *from = "", *to = "";
     trip_ends(no, &a, &b, &x, &y, NULL, &from, NULL, &to);
-    if (no == TRIP_CD) {
+    if (trip_is_cd(no)) {
         snprintf(buf, sizeof(buf), "Isoms %u from %s has landed in %s",
-                 isoms_flight_number(TRIP_CD), from, isoms_home_name());
+                 isoms_flight_number(no), from, to);
     } else {
-        snprintf(buf, sizeof(buf), "Isoms %u has landed in %s", isoms_flight_number(TRIP_FOCUS),
-                 to);
+        snprintf(buf, sizeof(buf), "Isoms %u is back home in %s", isoms_flight_number(no), to);
     }
     lv_obj_align(label(s_take, F_20, COL_GOLD, buf), LV_ALIGN_TOP_MID, 0, UISY(120));
     lv_obj_t *r = label(s_take, F_BIG, COL_TEXT,
-                        no == TRIP_CD ? trip_cd_reason() : "Time for a break!");
+                        trip_is_cd(no) ? trip_cd_reason(no) : "Time for a break!");
     lv_obj_set_width(r, LV_HOR_RES - UISX(80));
     lv_label_set_long_mode(r, LV_LABEL_LONG_WRAP);
     lv_obj_set_style_text_align(r, LV_TEXT_ALIGN_CENTER, 0);
@@ -501,6 +544,8 @@ void ui_trip_ambient(lv_obj_t *parent, lv_obj_t *clock)
     lv_obj_set_style_bg_color(s_amb_cd, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(s_amb_cd, LV_OPA_40, 0);
     lv_obj_set_style_pad_all(s_amb_cd, UISY(6), 0);
+    lv_obj_set_style_max_width(s_amb_cd, UISX(440), 0);
+    lv_label_set_long_mode(s_amb_cd, LV_LABEL_LONG_DOT);
     lv_obj_add_flag(s_amb_cd, LV_OBJ_FLAG_HIDDEN);
     ui_trip_tick();
 }
@@ -512,7 +557,7 @@ void ui_trip_tick(void)
     static isoms_state_t s_focus_was = (isoms_state_t)-1;
     isoms_flight_t f;
     bool focus = trip_get(TRIP_FOCUS, &f);
-    char buf[48];
+    char buf[96];
 
     /* a focus session ends */
     isoms_state_t st = focus ? f.state : (isoms_state_t)-1;
@@ -532,14 +577,18 @@ void ui_trip_tick(void)
         lv_bar_set_value(s_f_bar, (int32_t)(isoms_progress(&f) * 1000), LV_ANIM_OFF);
     }
 
-    /* the countdown */
+    /* the countdowns: one that lands takes over the screen */
+    uint32_t cds[TRIP_CD_MAX];
+    int n = trip_cd_list(cds, TRIP_CD_MAX);
     isoms_flight_t c;
-    bool cd = trip_get(TRIP_CD, &c);
-    if (cd && c.state == ISOMS_LANDED) {
-        if (s_take == NULL || s_take_no != TRIP_CD) {
-            take_show(TRIP_CD);
+    for (int i = 0; i < n; i++) {
+        if (trip_get(cds[i], &c) && c.state == ISOMS_LANDED) {
+            if (s_take == NULL || !trip_is_cd(s_take_no)) {
+                take_show(cds[i]);
+            }
+            ui_isoms_banner_close();
+            break;
         }
-        ui_isoms_banner_close();
     }
     if (s_take != NULL) {
         ui_input_action("wake");       /* no screensaver, no dark screen */
@@ -547,12 +596,13 @@ void ui_trip_tick(void)
             lv_obj_move_foreground(s_take);
         }
     }
-    if (s_amb_cd != NULL) {
-        if (cd && c.state != ISOMS_LANDED) {
+    if (s_amb_cd != NULL) {           /* the soonest beside the screensaver clock */
+        bool show = n > 0 && trip_get(cds[0], &c) && c.state != ISOMS_LANDED;
+        if (show) {
             int left = isoms_seconds_left(&c);
             char t[32];
             left_text(left < 0 ? 0 : left, t, sizeof(t));
-            snprintf(buf, sizeof(buf), "%s until event", t);
+            snprintf(buf, sizeof(buf), "%s until %s", t, trip_cd_reason(cds[0]));
             set_text(s_amb_cd, buf);
             lv_obj_clear_flag(s_amb_cd, LV_OBJ_FLAG_HIDDEN);
             lv_obj_align_to(s_amb_cd, s_amb_clock, LV_ALIGN_OUT_RIGHT_MID, UISX(8), 0);
@@ -560,12 +610,14 @@ void ui_trip_tick(void)
             lv_obj_add_flag(s_amb_cd, LV_OBJ_FLAG_HIDDEN);
         }
     }
-    if (s_c_left != NULL && cd) {
-        int left = isoms_seconds_left(&c);
-        left_text(left < 0 ? 0 : left, buf, sizeof(buf));
-        set_text(s_c_left, c.state == ISOMS_LANDED ? "Landed" : buf);
-        lv_bar_set_value(s_c_bar, (int32_t)(isoms_progress(&c) * 1000), LV_ANIM_OFF);
+    for (int i = 0; i < TRIP_CD_MAX; i++) {
+        if (s_cd_left[i] != NULL && trip_get(s_cd_no[i], &c)) {
+            int left = isoms_seconds_left(&c);
+            left_text(left < 0 ? 0 : left, buf, sizeof(buf));
+            set_text(s_cd_left[i], c.state == ISOMS_LANDED ? "Landed" : buf);
+        }
     }
+    bool cd = n > 0;
 
     if (s_btn != NULL) {
         lv_color_t want = focus || cd ? COL_GOLD : COL_ROW;

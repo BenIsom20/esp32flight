@@ -7,8 +7,8 @@ from and when it may be missing. The practical consumer interface is the
 
 ## 1. Aircraft (raw ADS-B, refreshed every ~8 s)
 
-Source: airplanes.live point API, merged with adsb.lol (union, dedup by hex);
-alternatively a local dump1090/readsb receiver. Up to 80 aircraft in range,
+Source: adsb.lol point API, merged with adsb.fi (union, dedup by hex).
+Up to 80 aircraft in range,
 40 nearest shown.
 
 | Field | Type | Always? | Notes |
@@ -17,7 +17,7 @@ alternatively a local dump1090/readsb receiver. Up to 80 aircraft in range,
 | `callsign` | string(8) | mostly | trimmed; empty for some GA traffic |
 | `reg` | string | often | registration, e.g. SP-LVD |
 | `type_icao` | string(4) | often | e.g. A20N, B738 |
-| `type_desc` | string | sometimes | "AIRBUS A-320neo"; airplanes.live only |
+| `type_desc` | string | sometimes | "AIRBUS A-320neo"; from the bundled type table |
 | `lat`, `lon` | double | `has_pos` | MLAT targets may lag |
 | `on_ground` | bool | yes | |
 | `alt_baro_ft` | int | yes | barometric altitude |
@@ -27,7 +27,7 @@ alternatively a local dump1090/readsb receiver. Up to 80 aircraft in range,
 | `dist_nm`, `dir_deg` | float | yes | distance/bearing from home (server-side) |
 | `category` | string(2) | often | ADS-B emitter category (A1..C3) |
 | `squawk` | string(4) | often | 7500/7600/7700 trigger emergency alerts |
-| `military` | bool | yes | airplanes.live dbFlags bit |
+| `military` | bool | yes | dbFlags bit |
 
 Derived on device: `flight_class` (airliner / light / helicopter / military /
 other - from category + military bit), `interesting` (military, notable
@@ -66,9 +66,6 @@ registration country flag (prefix table).
 **Radiosonde** (SondeHub, keyless): `serial`, `type` (RS41-SG, M20...),
 `lat/lon`, `alt_m`, `vel_v` (+up/-down), `dist_km`. 250 km range, refresh 4 min.
 
-**ISS** (wheretheiss.at, keyless): `lat/lon`, `alt_km`, `dist_km` of the
-ground track, `elev_deg`/`az_deg` above the observer's horizon. Refresh 30 s.
-
 **Airspace** (openAIP, own key): up to 28 outlines, each `name`,
 `type` (CTR/TMA/ATZ/R/D/P/TRA/MCTR/MTMA), decimated polygon (<=48 points).
 Fetched once per location.
@@ -77,7 +74,7 @@ Fetched once per location.
 
 - **Weather** (Open-Meteo): temp, wind speed/direction, condition code with
   localized description; city name from reverse geocoding.
-- **METAR + TAF** (aviationweather.gov) for the nearest airport; raw string
+- **METAR** (aviationweather.gov) for the nearest airport; raw string
   and an on-device decoded one-liner (wind/vis/phenomena/clouds/temp/QNH).
 - **Session stats**: unique aircraft, max altitude/speed/distance with
   callsign, per-hour histogram, top airlines, 7-day daily records.
@@ -87,9 +84,9 @@ Fetched once per location.
 ## 5. The JSON (`GET /api/state`)
 
 Top level: `city`, `lat`, `lon`, `radius_km`, `metric`, `weather{}`, `net{}`
-(ssid, rssi, ip, mdns, heap), `iss{}`, `sondes[]`, `stats{}`
+(ssid, rssi, ip, mdns, heap), `sky{}` (winds aloft), `sondes[]`, `stats{}`
 (unique_aircraft, max_alt_ft, max_gs_kt, max_dist_km, max_dist_callsign,
-hours[24], top_airlines[], days[], metar, taf, uptime_min, version),
+hours[24], top_airlines[], days[], metar, uptime_min, version),
 `ota_enabled`, and `flights[]`:
 
 ```

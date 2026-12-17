@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "cJSON.h"
@@ -31,8 +32,6 @@
 #include "http_util.h"
 #include "faflight.h"
 #include "lang.h"
-#include "mqtt_pub.h"
-#include "notify.h"
 #include "obslog.h"
 #include "airports.h"
 #include "dailystats.h"
@@ -40,6 +39,7 @@
 #include "extras.h"
 #include "sky.h"
 #include "airspace.h"
+#include "alertlog.h"
 #include "regcountry.h"
 #include "trails.h"
 #include "tz.h"
@@ -65,11 +65,14 @@ static void set_status(const char *text)
     }
 }
 
-/* Session stats (also exposed on the web panel and the stats view) */
-static struct {
-    uint32_t *seen;          /* open-addressed hex set in PSRAM, 0 = empty slot */
-    int      seen_cap;       /* power of two */
+/* Stats of the week (also on the web panel and the stats view). They start
+ * again on Sunday at midnight, home time, and are saved now and then, so a
+ * restart keeps them. */
+typedef struct {
+    uint32_t magic;
+    int32_t  week, day;      /* local day numbers since 1970, 0 = clock not set yet */
     int      unique;
+    int      day_unique;     /* the ones seen today, for the daily log */
     int      max_alt_ft;
     float    max_gs_kt;
     float    max_dist_km;
@@ -80,24 +83,35 @@ static struct {
         uint16_t n;
     } airlines[32];
     int      airlines_n;
+    int      seen_cap;       /* power of two */
+} week_stats_t;
+
+#define WEEK_PATH  "/assets/week.bin"
+#define WEEK_MAGIC 0x324b5757u
+#define WEEK_SAVE_MS (30 * 60 * 1000)
+
+static struct {
+    week_stats_t w;
+    uint32_t *seen;          /* open-addressed hex set in PSRAM, 0 = empty slot */
+    uint16_t *seen_day;      /* the day each one was last seen */
 } s_stats;
 
 void flight_stats_get(app_stats_t *out)
 {
     memset(out, 0, sizeof(*out));
-    out->unique = s_stats.unique;
-    out->max_alt_ft = s_stats.max_alt_ft;
-    out->max_gs_kt = s_stats.max_gs_kt;
-    out->max_dist_km = s_stats.max_dist_km;
-    strlcpy(out->max_dist_cs, s_stats.max_dist_cs, sizeof(out->max_dist_cs));
-    memcpy(out->hours, s_stats.hours, sizeof(out->hours));
+    out->unique = s_stats.w.unique;
+    out->max_alt_ft = s_stats.w.max_alt_ft;
+    out->max_gs_kt = s_stats.w.max_gs_kt;
+    out->max_dist_km = s_stats.w.max_dist_km;
+    strlcpy(out->max_dist_cs, s_stats.w.max_dist_cs, sizeof(out->max_dist_cs));
+    memcpy(out->hours, s_stats.w.hours, sizeof(out->hours));
 
     /* top 8 airlines by count */
     bool used[32] = { 0 };
     for (int k = 0; k < 8; k++) {
         int best = -1;
-        for (int i = 0; i < s_stats.airlines_n; i++) {
-            if (!used[i] && (best < 0 || s_stats.airlines[i].n > s_stats.airlines[best].n)) {
+        for (int i = 0; i < s_stats.w.airlines_n; i++) {
+            if (!used[i] && (best < 0 || s_stats.w.airlines[i].n > s_stats.w.airlines[best].n)) {
                 best = i;
             }
         }
@@ -105,8 +119,8 @@ void flight_stats_get(app_stats_t *out)
             break;
         }
         used[best] = true;
-        strlcpy(out->top[k].code, s_stats.airlines[best].code, sizeof(out->top[k].code));
-        out->top[k].n = s_stats.airlines[best].n;
+        strlcpy(out->top[k].code, s_stats.w.airlines[best].code, sizeof(out->top[k].code));
+        out->top[k].n = s_stats.w.airlines[best].n;
         out->top_n = k + 1;
     }
 }
@@ -117,79 +131,185 @@ static void count_airline(const aircraft_t *ac)
         return;
     }
     char code[4] = { ac->callsign[0], ac->callsign[1], ac->callsign[2], '\0' };
-    for (int i = 0; i < s_stats.airlines_n; i++) {
-        if (strcmp(s_stats.airlines[i].code, code) == 0) {
-            s_stats.airlines[i].n++;
+    for (int i = 0; i < s_stats.w.airlines_n; i++) {
+        if (strcmp(s_stats.w.airlines[i].code, code) == 0) {
+            s_stats.w.airlines[i].n++;
             return;
         }
     }
-    if (s_stats.airlines_n < 32) {
-        strlcpy(s_stats.airlines[s_stats.airlines_n].code, code, 4);
-        s_stats.airlines[s_stats.airlines_n].n = 1;
-        s_stats.airlines_n++;
+    if (s_stats.w.airlines_n < 32) {
+        strlcpy(s_stats.w.airlines[s_stats.w.airlines_n].code, code, 4);
+        s_stats.w.airlines[s_stats.w.airlines_n].n = 1;
+        s_stats.w.airlines_n++;
     }
 }
 
-/* Session set of seen aircraft. It used to be a fixed 1024-entry array:
- * past that every later aircraft counted as already seen, so the unique
- * counter froze (#39) and hourly stats, top airlines, the log and
- * watchlist pushes silently stopped for the rest of the session. Now a
- * hash set that doubles at 75 % load. Returns true for a first sighting. */
-static bool seen_insert(uint32_t key)
+/* The set of aircraft seen this week, with the day each was last seen: a
+ * hash set that doubles at 75 % load. (It was once a fixed array, and past
+ * it the unique counter froze, #39.) */
+typedef enum { SEEN_TODAY, SEEN_NEW_TODAY, SEEN_NEW_WEEK } seen_t;
+
+static bool seen_grow(void)
 {
-    if (s_stats.unique * 4 >= s_stats.seen_cap * 3) {
-        int ncap = s_stats.seen_cap ? s_stats.seen_cap * 2 : 2048;
-        uint32_t *t = heap_caps_calloc(ncap, sizeof(uint32_t), MALLOC_CAP_SPIRAM);
-        if (t != NULL) {
-            for (int i = 0; i < s_stats.seen_cap; i++) {
-                uint32_t k = s_stats.seen[i];
-                if (k != 0) {
-                    uint32_t j = (k * 2654435761u) & (uint32_t)(ncap - 1);
-                    while (t[j] != 0) {
-                        j = (j + 1) & (uint32_t)(ncap - 1);
-                    }
-                    t[j] = k;
-                }
+    int ncap = s_stats.w.seen_cap ? s_stats.w.seen_cap * 2 : 2048;
+    uint32_t *t = heap_caps_calloc(ncap, sizeof(uint32_t), MALLOC_CAP_SPIRAM);
+    uint16_t *td = heap_caps_calloc(ncap, sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+    if (t == NULL || td == NULL) {
+        free(t);
+        free(td);
+        return false;
+    }
+    for (int i = 0; i < s_stats.w.seen_cap; i++) {
+        uint32_t k = s_stats.seen[i];
+        if (k != 0) {
+            uint32_t j = (k * 2654435761u) & (uint32_t)(ncap - 1);
+            while (t[j] != 0) {
+                j = (j + 1) & (uint32_t)(ncap - 1);
             }
-            free(s_stats.seen);
-            s_stats.seen = t;
-            s_stats.seen_cap = ncap;
-        } else if (s_stats.seen_cap == 0 || s_stats.unique >= s_stats.seen_cap - 1) {
-            return false;   /* no memory and no room: stop counting, never spin */
+            t[j] = k;
+            td[j] = s_stats.seen_day[i];
         }
     }
-    uint32_t mask = (uint32_t)(s_stats.seen_cap - 1);
+    free(s_stats.seen);
+    free(s_stats.seen_day);
+    s_stats.seen = t;
+    s_stats.seen_day = td;
+    s_stats.w.seen_cap = ncap;
+    return true;
+}
+
+static seen_t seen_insert(uint32_t key)
+{
+    if (s_stats.w.unique * 4 >= s_stats.w.seen_cap * 3 && !seen_grow() &&
+        (s_stats.w.seen_cap == 0 || s_stats.w.unique >= s_stats.w.seen_cap - 1)) {
+        return SEEN_TODAY;   /* no memory and no room: stop counting, never spin */
+    }
+    uint16_t day = (uint16_t)s_stats.w.day;
+    uint32_t mask = (uint32_t)(s_stats.w.seen_cap - 1);
     uint32_t j = (key * 2654435761u) & mask;
     while (s_stats.seen[j] != 0) {
         if (s_stats.seen[j] == key) {
-            return false;
+            if (s_stats.seen_day[j] == day) {
+                return SEEN_TODAY;
+            }
+            s_stats.seen_day[j] = day;
+            s_stats.w.day_unique++;
+            return SEEN_NEW_TODAY;
         }
         j = (j + 1) & mask;
     }
     s_stats.seen[j] = key;
-    s_stats.unique++;
-    return true;
+    s_stats.seen_day[j] = day;
+    s_stats.w.unique++;
+    s_stats.w.day_unique++;
+    return SEEN_NEW_WEEK;
+}
+
+/* Local day number, 0 while the clock is not set */
+static int32_t local_day(void)
+{
+    time_t now = time(NULL);
+    if (now <= 1600000000) {
+        return 0;
+    }
+    return (int32_t)((now + (tz_home_known() ? tz_home_offset() : 0)) / 86400);
+}
+
+/* A new day starts the daily count; a new week (from Sunday) all of it */
+static void stats_roll(void)
+{
+    int32_t day = local_day();
+    if (day == 0 || day == s_stats.w.day) {
+        return;
+    }
+    int32_t week = day - (day + 4) % 7;   /* 1 Jan 1970 was a Thursday */
+    if (week != s_stats.w.week) {
+        int cap = s_stats.w.seen_cap;
+        memset(&s_stats.w, 0, sizeof(s_stats.w));
+        s_stats.w.seen_cap = cap;
+        if (cap > 0) {
+            memset(s_stats.seen, 0, cap * sizeof(uint32_t));
+            memset(s_stats.seen_day, 0, cap * sizeof(uint16_t));
+        }
+        s_stats.w.week = week;
+    }
+    s_stats.w.day = day;
+    s_stats.w.day_unique = 0;
+}
+
+static void stats_save(void)
+{
+    s_stats.w.magic = WEEK_MAGIC;
+    FILE *f = fopen(WEEK_PATH ".tmp", "wb");
+    if (f == NULL) {
+        return;
+    }
+    int cap = s_stats.w.seen_cap;
+    bool ok = fwrite(&s_stats.w, sizeof(s_stats.w), 1, f) == 1 &&
+              (cap == 0 || (fwrite(s_stats.seen, sizeof(uint32_t), cap, f) == (size_t)cap &&
+                            fwrite(s_stats.seen_day, sizeof(uint16_t), cap, f) == (size_t)cap));
+    ok = fclose(f) == 0 && ok;
+    if (ok) {
+        unlink(WEEK_PATH);   /* SPIFFS does not rename over a file */
+        rename(WEEK_PATH ".tmp", WEEK_PATH);
+    } else {
+        unlink(WEEK_PATH ".tmp");
+    }
+}
+
+static void stats_load(void)
+{
+    FILE *f = fopen(WEEK_PATH, "rb");
+    if (f == NULL && rename(WEEK_PATH ".tmp", WEEK_PATH) == 0) {
+        f = fopen(WEEK_PATH, "rb");   /* the power went between unlink and rename */
+    }
+    if (f == NULL) {
+        return;
+    }
+    week_stats_t w;
+    int cap = 0;
+    if (fread(&w, sizeof(w), 1, f) == 1 && w.magic == WEEK_MAGIC && w.seen_cap >= 0 &&
+        w.seen_cap <= (1 << 20) && (w.seen_cap & (w.seen_cap - 1)) == 0) {
+        cap = w.seen_cap;
+        uint32_t *t = cap ? heap_caps_malloc(cap * sizeof(uint32_t), MALLOC_CAP_SPIRAM) : NULL;
+        uint16_t *td = cap ? heap_caps_malloc(cap * sizeof(uint16_t), MALLOC_CAP_SPIRAM) : NULL;
+        if (cap == 0 || (t != NULL && td != NULL &&
+                         fread(t, sizeof(uint32_t), cap, f) == (size_t)cap &&
+                         fread(td, sizeof(uint16_t), cap, f) == (size_t)cap)) {
+            s_stats.w = w;
+            s_stats.seen = t;
+            s_stats.seen_day = td;
+            ESP_LOGI(TAG, "weekly stats back: %d aircraft", w.unique);
+        } else {
+            free(t);
+            free(td);
+        }
+    }
+    fclose(f);
 }
 
 static void stats_update(const aircraft_list_t *list)
 {
+    stats_roll();
     for (int i = 0; i < list->count; i++) {
         const aircraft_t *ac = &list->ac[i];
         bool tisb = ac->hex[0] == '~';
         uint32_t h = (uint32_t)strtoul(tisb ? ac->hex + 1 : ac->hex, NULL, 16) & 0xFFFFFFu;
         /* top bit keeps 0 free as "empty"; non-ICAO (~) addresses apart */
         uint32_t key = h | 0x80000000u | (tisb ? 0x01000000u : 0);
-        if (seen_insert(key)) {
-
-            /* first sighting this session */
+        seen_t seen = seen_insert(key);
+        if (seen == SEEN_NEW_WEEK) {
             time_t now = time(NULL);
             if (now > 1600000000) {
                 time_t local = now + (tz_home_known() ? tz_home_offset() : 0);
                 struct tm tm;
                 gmtime_r(&local, &tm);
-                s_stats.hours[tm.tm_hour]++;
+                s_stats.w.hours[tm.tm_hour]++;
             }
             count_airline(ac);
+        }
+        if (seen != SEEN_TODAY) {
+            /* first sighting today */
             obslog_append(ac, NULL);
 
             if (flight_is_interesting(ac, settings_get()->watch_regs)) {
@@ -199,30 +319,30 @@ static void stats_update(const aircraft_list_t *list)
                          ac->type_icao[0] ? ac->type_icao : "?",
                          ac->military ? "military" : "watchlist",
                          ac->alt_baro_ft, ac->dist_nm * 1.852);
-                notify_send("Cadar: interesting aircraft", msg);
+                alertlog_append("Cadar: interesting aircraft", msg);
             }
         }
-        if (ac->alt_baro_ft > s_stats.max_alt_ft) {
-            s_stats.max_alt_ft = ac->alt_baro_ft;
+        if (ac->alt_baro_ft > s_stats.w.max_alt_ft) {
+            s_stats.w.max_alt_ft = ac->alt_baro_ft;
         }
         /* Fastest record (#47): MLAT/TIS-B positions jump now and then and
          * the aggregators derive ground speed from them, giving 1000+ kt
          * airliners. A subsonic airliner tops out near 700 kt even in the
          * jet stream; only military traffic may go beyond 760 kt. */
         float gs_cap = ac->military ? 1500.0f : 760.0f;
-        if (ac->gs_kts <= gs_cap && ac->gs_kts > s_stats.max_gs_kt) {
-            s_stats.max_gs_kt = ac->gs_kts;
+        if (ac->gs_kts <= gs_cap && ac->gs_kts > s_stats.w.max_gs_kt) {
+            s_stats.w.max_gs_kt = ac->gs_kts;
         }
         float dkm = ac->dist_nm >= 0 ? ac->dist_nm * 1.852f : 0;
-        if (dkm > s_stats.max_dist_km) {
-            s_stats.max_dist_km = dkm;
-            strlcpy(s_stats.max_dist_cs, ac->callsign[0] ? ac->callsign : ac->hex,
-                    sizeof(s_stats.max_dist_cs));
+        if (dkm > s_stats.w.max_dist_km) {
+            s_stats.w.max_dist_km = dkm;
+            strlcpy(s_stats.w.max_dist_cs, ac->callsign[0] ? ac->callsign : ac->hex,
+                    sizeof(s_stats.w.max_dist_cs));
         }
     }
 }
 
-/* Push-notify each emergency squawk only once per session */
+/* Log each emergency squawk only once per session */
 static void maybe_notify_emergency(const aircraft_t *ac)
 {
     static char notified[8][CALLSIGN_LEN];
@@ -239,7 +359,7 @@ static void maybe_notify_emergency(const aircraft_t *ac)
     char msg[96];
     snprintf(msg, sizeof(msg), "%s squawking %s, %d ft, %.1f km away",
              id, ac->squawk, ac->alt_baro_ft, ac->dist_nm * 1.852);
-    notify_send("Cadar: EMERGENCY", msg);
+    alertlog_append("Cadar: EMERGENCY", msg);
 }
 
 /* Flyover prediction: push once per hex when an interesting aircraft will
@@ -287,7 +407,7 @@ static void maybe_notify_cpa(const aircraft_list_t *list, double home_lat, doubl
                  ac->callsign[0] ? ac->callsign : ac->hex,
                  ac->type_icao[0] ? ac->type_icao : "?",
                  (int)(t_s / 60), cpa_km, ac->alt_baro_ft);
-        notify_send("Cadar: flyover incoming", msg);
+        alertlog_append("Cadar: flyover incoming", msg);
         ui_flyover_banner(ac->callsign[0] ? ac->callsign : ac->hex,
                           (int)(t_s / 60), cpa_km);
     }
@@ -312,7 +432,7 @@ static void publish_web_state(const aircraft_list_t *list, const weather_t *wx,
 {
     /* scalars for /metrics first: Prometheus scrapes must stay fresh even
      * when no browser keeps the full JSON build alive */
-    web_metrics_publish(list->count, s_stats.unique, s_stats.max_alt_ft,
+    web_metrics_publish(list->count, s_stats.w.unique, s_stats.w.max_alt_ft,
                         list->count > 0 && list->ac[0].dist_nm >= 0
                             ? list->ac[0].dist_nm * 1.852 : 0.0);
     if (!web_state_wanted()) {
@@ -358,67 +478,15 @@ static void publish_web_state(const aircraft_list_t *list, const weather_t *wx,
     /* ota_enabled is injected live by the /api/state handler, not cached here */
 
     cJSON_AddBoolToObject(root, "metric", settings_get()->metric_units);
-    iss_state_t iss;
-    if (extras_get_iss(&iss)) {
-        cJSON *ji = cJSON_AddObjectToObject(root, "iss");
-        cJSON_AddNumberToObject(ji, "lat", iss.lat);
-        cJSON_AddNumberToObject(ji, "lon", iss.lon);
-        cJSON_AddNumberToObject(ji, "alt_km", (int)iss.alt_km);
-        cJSON_AddNumberToObject(ji, "dist_km", (int)iss.dist_km);
-        cJSON_AddNumberToObject(ji, "elev_deg", (int)iss.elev_deg);
-        cJSON_AddNumberToObject(ji, "az_deg", (int)iss.az_deg);
-    }
     sky_state_t sky;
     if (sky_get(&sky)) {
         cJSON *jk = cJSON_AddObjectToObject(root, "sky");
-        char line[200];
-        size_t ln = 0;
-        line[0] = '\0';
-        if (sky.wind_valid) {
-            cJSON_AddNumberToObject(jk, "wind250_kt", sky.wind_kt);
-            cJSON_AddNumberToObject(jk, "wind250_dir", sky.wind_dir);
-            ln += snprintf(line + ln, sizeof(line) - ln, "Wind at FL340: %d kt from %d\xC2\xB0",
-                           sky.wind_kt, sky.wind_dir);
-        }
-        if (sky.kp_valid && ln < sizeof(line)) {
-            cJSON_AddNumberToObject(jk, "kp", (int)(sky.kp * 100) / 100.0);
-            cJSON_AddNumberToObject(jk, "kp_needed", (int)(sky.kp_needed * 10) / 10.0);
-            if (sky.kp_needed <= 9.0f) {
-                ln += snprintf(line + ln, sizeof(line) - ln, "%sKp %.1f (aurora here from ~%.0f)",
-                               ln ? " \xC2\xB7 " : "", (double)sky.kp, (double)sky.kp_needed);
-            } else {
-                ln += snprintf(line + ln, sizeof(line) - ln, "%sKp %.1f (too far from the poles for aurora)",
-                               ln ? " \xC2\xB7 " : "", (double)sky.kp);
-            }
-        }
-        if (sky.sats_on) {
-            cJSON_AddNumberToObject(jk, "sats_visible", sky.n_vis);
-            cJSON *jv = cJSON_AddArrayToObject(jk, "sats");
-            for (int i = 0; i < SKY_MAX_VIS && sky.vis[i].name[0]; i++) {
-                cJSON *e = cJSON_CreateObject();
-                cJSON_AddStringToObject(e, "name", sky.vis[i].name);
-                cJSON_AddNumberToObject(e, "el", (int)sky.vis[i].el);
-                cJSON_AddNumberToObject(e, "az", (int)sky.vis[i].az);
-                cJSON_AddItemToArray(jv, e);
-            }
-            if (sky.n_vis > 0 && ln < sizeof(line)) {
-                ln += snprintf(line + ln, sizeof(line) - ln, "%s%d satellites visible, highest %s %d\xC2\xB0",
-                               ln ? " \xC2\xB7 " : "", sky.n_vis, sky.vis[0].name, (int)sky.vis[0].el);
-            }
-            if (sky.pass_valid) {
-                cJSON *jp = cJSON_AddObjectToObject(jk, "next_pass");
-                cJSON_AddStringToObject(jp, "name", sky.pass_name);
-                cJSON_AddNumberToObject(jp, "start", (double)sky.pass_start);
-                cJSON_AddNumberToObject(jp, "max_el", (int)sky.pass_max_el);
-                cJSON_AddNumberToObject(jp, "az_rise", (int)sky.pass_az_rise);
-                cJSON_AddNumberToObject(jp, "az_max", (int)sky.pass_az_max);
-            }
-        }
+        char line[64];
+        cJSON_AddNumberToObject(jk, "wind250_kt", sky.wind_kt);
+        cJSON_AddNumberToObject(jk, "wind250_dir", sky.wind_dir);
+        snprintf(line, sizeof(line), "Wind at FL340: %d kt from %d\xC2\xB0", sky.wind_kt,
+                 sky.wind_dir);
         cJSON_AddStringToObject(jk, "line", line);
-    }
-    if (settings_get()->airspace_enabled && settings_get()->airspace_web &&
-        airspace_version() > 0) {
-        cJSON_AddNumberToObject(root, "asp_ver", airspace_version());
     }
     sonde_t sondes[MAX_SONDES];
     int n_sondes = extras_get_sondes(sondes, MAX_SONDES);
@@ -438,24 +506,21 @@ static void publish_web_state(const aircraft_list_t *list, const weather_t *wx,
     }
 
     cJSON *js = cJSON_AddObjectToObject(root, "stats");
-    cJSON_AddNumberToObject(js, "unique_aircraft", s_stats.unique);
-    cJSON_AddNumberToObject(js, "max_alt_ft", s_stats.max_alt_ft);
-    cJSON_AddNumberToObject(js, "max_gs_kt", (int)s_stats.max_gs_kt);
-    cJSON_AddNumberToObject(js, "max_dist_km", (int)s_stats.max_dist_km);
-    cJSON_AddStringToObject(js, "max_dist_callsign", s_stats.max_dist_cs);
+    cJSON_AddNumberToObject(js, "unique_aircraft", s_stats.w.unique);
+    cJSON_AddNumberToObject(js, "max_alt_ft", s_stats.w.max_alt_ft);
+    cJSON_AddNumberToObject(js, "max_gs_kt", (int)s_stats.w.max_gs_kt);
+    cJSON_AddNumberToObject(js, "max_dist_km", (int)s_stats.w.max_dist_km);
+    cJSON_AddStringToObject(js, "max_dist_callsign", s_stats.w.max_dist_cs);
     cJSON_AddNumberToObject(js, "uptime_min", (int)(esp_timer_get_time() / 60000000LL));
     if (metar_get()[0] != '\0') {
         cJSON_AddStringToObject(js, "metar", metar_get());
-    }
-    if (settings_get()->taf_enabled && taf_get()[0] != '\0') {
-        cJSON_AddStringToObject(js, "taf", taf_get());
     }
     dailystats_to_json(js, "days");
     cJSON_AddStringToObject(js, "version", esp_app_get_description()->version);
     cJSON_AddStringToObject(js, "board", waveshare_lcd_board_name());
     cJSON *jh = cJSON_AddArrayToObject(js, "hours");
     for (int i = 0; i < 24; i++) {
-        cJSON_AddItemToArray(jh, cJSON_CreateNumber(s_stats.hours[i]));
+        cJSON_AddItemToArray(jh, cJSON_CreateNumber(s_stats.w.hours[i]));
     }
     app_stats_t snap;
     flight_stats_get(&snap);
@@ -614,7 +679,7 @@ static void track_events(const char *id, const aircraft_t *ac)
             } else {
                 snprintf(msg, sizeof(msg), "%s is in the air.", id);
             }
-            notify_send(title, msg);
+            alertlog_append(title, msg);
             ui_notice(msg);
         }
         s_airborne = true;
@@ -631,7 +696,7 @@ static void track_events(const char *id, const aircraft_t *ac)
         snprintf(title, sizeof(title), "Cadar: %s landed", id);
         snprintf(msg, sizeof(msg), ac != NULL ? "%s has landed." :
                  "%s has landed (lost from coverage on final approach).", id);
-        notify_send(title, msg);
+        alertlog_append(title, msg);
         ui_notice(msg);
     }
 }
@@ -645,7 +710,6 @@ static void extras_task(void *arg)
         double lat = s_x_lat, lon = s_x_lon;
         int64_t t0 = esp_timer_get_time();
         extras_poll(lat, lon);
-        sky_poll(lat, lon);
         airspace_poll(lat, lon);
         int64_t ms = (esp_timer_get_time() - t0) / 1000;
         if (ms > 10000) {
@@ -676,6 +740,7 @@ static void extras_task_start(void)
 
 static void flight_task(void *arg)
 {
+    stats_load();
     if (settings_get()->wifi_ssid[0]) {
         set_status(L()->connecting);
     } else {
@@ -732,8 +797,6 @@ static void flight_task(void *arg)
 
     static char metar_station[5];
     airports_nearest(lat, lon, metar_station);
-
-    mqtt_pub_start();
 
     char status[96];
     aircraft_list_t *list = calloc(1, sizeof(aircraft_list_t));
@@ -1037,7 +1100,7 @@ static void flight_task(void *arg)
             }
 
             /* Trails and map sprites see the full visible screen; stats,
-             * alerts, status count, web list, and MQTT stay scoped to radius_nm. */
+             * alerts, status count, and web list stay scoped to radius_nm. */
             trails_update(list);
 
             list->count = in_rad_count;
@@ -1077,29 +1140,7 @@ static void flight_task(void *arg)
                 publish_web_state(list, &wx, lat, lon, city, radius_nm);
             }
 
-            /* Home Assistant state. FlightAware usage rides along so the
-             * monthly calls and their estimated cost show up as sensors. */
-            char mq[256];
-            int fa_used, fa_limit;
-            faflight_usage(&fa_used, &fa_limit);
-            if (list->count > 0) {
-                const aircraft_t *n0 = &list->ac[0];
-                snprintf(mq, sizeof(mq),
-                         "{\"nearest\":\"%s\",\"nearest_km\":%.1f,"
-                         "\"count\":%d,\"unique\":%d,"
-                         "\"fa_calls\":%d,\"fa_cost\":%.2f}",
-                         n0->callsign[0] ? n0->callsign : n0->hex,
-                         n0->dist_nm * 1.852, list->count, s_stats.unique,
-                         fa_used, fa_used * FA_COST_PER_CALL);
-            } else {
-                snprintf(mq, sizeof(mq),
-                         "{\"nearest\":\"none\",\"nearest_km\":0,"
-                         "\"count\":0,\"unique\":%d,"
-                         "\"fa_calls\":%d,\"fa_cost\":%.2f}", s_stats.unique,
-                         fa_used, fa_used * FA_COST_PER_CALL);
-            }
             list->count = full_count;
-            mqtt_pub_state(mq);
         } else {
             consecutive_failures++;
             ESP_LOGW(TAG, "fetch failed (%s), %d in a row",
@@ -1138,9 +1179,6 @@ static void flight_task(void *arg)
             }
             if (metar_station[0] != '\0') {
                 metar_fetch(metar_station);
-                if (settings_get()->taf_enabled) {
-                    taf_fetch(metar_station);
-                }
             }
             time_t dnow = time(NULL);
             if (dnow > 1600000000) {
@@ -1151,18 +1189,23 @@ static void flight_task(void *arg)
                 snprintf(date, sizeof(date), "%04d-%02d-%02d",
                          (tm.tm_year + 1900) % 10000, (tm.tm_mon + 1) % 100,
                          tm.tm_mday % 100);
-                dailystats_update(date, s_stats.unique, s_stats.max_alt_ft,
-                                  (int)s_stats.max_gs_kt, (int)s_stats.max_dist_km);
+                dailystats_update(date, s_stats.w.day_unique, s_stats.w.max_alt_ft,
+                                  (int)s_stats.w.max_gs_kt, (int)s_stats.w.max_dist_km);
             }
             /* a failed fetch (Wi-Fi blip, API hiccup) retries in 2 min
              * instead of leaving the header without weather for 15 */
             last_weather_ms = wx_fetched ? now_ms : now_ms - 13 * 60 * 1000;
         }
+        static int64_t last_stats_save_ms;
+        if (now_ms - last_stats_save_ms >= WEEK_SAVE_MS && s_stats.w.day != 0) {
+            last_stats_save_ms = now_ms;
+            stats_save();
+        }
         /* family messages take their turn with the other downloads */
         telegram_poll();
         if (primed) {
             /* the optional layers run in their own task: their first
-             * fetches (ISS elements, sondes, satellites) took 90 s on an
+             * fetches (sondes, airspace) took 90 s on an
              * S3 and the planes stood still meanwhile */
             s_x_lat = lat;
             s_x_lon = lon;

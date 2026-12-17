@@ -17,13 +17,8 @@ typedef struct {
     bool   ota_enabled;     /* volatile: always false after boot, armed from
                                the on-device settings screen only */
     /* integrations, edited via the web panel (/api/config) */
-    char   ntfy_topic[48];  /* ntfy.sh topic for push notifications */
-    char   mqtt_uri[96];    /* e.g. mqtt://user:pass@192.168.1.5:1883 */
     char   fa_key[48];      /* FlightAware AeroAPI key (IATA flight numbers) */
     char   watch_regs[96];  /* comma-separated watchlist (regs/callsign prefixes) */
-    char   webhook_url[96]; /* generic JSON webhook for events */
-    char   local_adsb[96];  /* dump1090/readsb aircraft.json URL (LAN receiver) */
-    bool   local_adsb_use;  /* off = internet sources despite a saved URL (#17) */
     bool   temp_f;          /* header weather in Fahrenheit (#25) */
     char   web_pass[33];    /* HTTP Basic Auth for the web panel, empty = open */
     bool   cpa_alerts;      /* push when an interesting aircraft will pass close */
@@ -46,13 +41,9 @@ typedef struct {
     bool    clock_12h;        /* AM/PM clock everywhere a time is shown */
     char    input_map[176];   /* physical input mapping, see input_ctl.c (#13) */
     uint8_t amb_style;        /* screensaver: 0 = map, 1 = retro radar */
-    bool    taf_enabled;      /* fetch TAF along with METAR */
-    bool    iss_enabled;      /* ISS as an extra radar object */
     bool    sonde_enabled;    /* SondeHub radiosondes as radar objects */
     bool    airspace_enabled; /* openAIP airspace outlines (needs openaip_key) */
     char    openaip_key[64];  /* openAIP client id */
-    char    carto_key[48];    /* CARTO basemaps key; empty = OSM tiles + on-device dark style */
-    char    tile_url[112];    /* custom tile URL template with {z}/{x}/{y}; overrides both */
     bool    metric_units;     /* m + km/h instead of ft + kt */
     bool    metar_decoded;    /* human-readable METAR instead of raw */
     bool    follow_mode;      /* stick to the selected aircraft, no auto-cycle */
@@ -69,7 +60,6 @@ typedef struct {
     bool    amb_sched;        /* screensaver only inside the window below (#43) */
     int     amb_from_min;     /* minutes from midnight, local */
     int     amb_to_min;
-    bool    local_merge;      /* local receiver plus internet aggregators */
     char    track_id[12];     /* flight to follow anywhere: callsign, reg or hex */
     bool    track_on;         /* track mode: the screen shows only that flight */
     /* 0.4.8 (app blob v7 reads a v6 file as the prefix up to view_enabled) */
@@ -79,23 +69,17 @@ typedef struct {
     int8_t  view_min_elev;    /* degrees above the horizon (roofs, trees) */
     bool    amb_no_labels;    /* sky screensaver: planes without callsign labels (#58) */
     uint8_t view_mask;        /* views in the header cycle, bit = view, 0 = all (#63) */
-    /* 0.4.9 (app blob v8 reads a v7 file as the prefix up to smooth_motion) */
-    bool    smooth_motion;    /* dead-reckon + blend aircraft positions between polls */
+    /* 0.4.9 */
     bool    show_trails;      /* breadcrumb trails behind all aircraft on radar/ambient */
     bool    wake_display;     /* keep screen off until a plane enters wake_radius_nm */
     int     wake_radius_nm;   /* proximity radius (nm) that wakes the display */
     bool    wide_traffic;     /* fetch and draw traffic across the whole map, not just radius_nm */
     bool    map_airports;     /* tappable airport tags on the radar map and sky screensaver */
-    bool    sat_enabled;      /* naked-eye satellites (CelesTrak + on-device SGP4), pass pushes */
-    bool    aurora_enabled;   /* planetary K index (NOAA SWPC) and the aurora push */
-    char    apl_key[64];      /* airplanes.live API key (feeders), empty = source skipped */
-    bool    airspace_web;     /* airspace outlines also on the web panel map */
     bool    airspace_amb;     /* airspace outlines also on the sky screensaver */
     char    tg_token[64];     /* Telegram bot token, empty = family messages off */
     char    tg_senders[256];  /* approved senders: "123456=Mom, 654321=Dad" */
     char    isoms_from[24];   /* "lat, lon" of Isoms International, empty = made up */
     uint8_t idle_mode;        /* idle screen: 0 = map, 1 = half photos, half map (idle_mode_t) */
-    uint8_t photo_flight_min; /* minutes a family photo takes to land */
 } settings_t;
 
 /* Load from NVS (menuconfig values as first-boot defaults). Call once at

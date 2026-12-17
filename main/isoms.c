@@ -192,8 +192,26 @@ static void photo_unlink(uint32_t no)
     unlink(path);
 }
 
-/* The oldest one she has seen goes first, then the oldest; never a
- * favourite. s_file held */
+/* Takes flight i off the list and its photo off the flash; the file is
+ * written afresh before the next record. s_file held */
+static void drop(int i)
+{
+    if (has_photo(&s_e[i].r)) {
+        photo_unlink(s_e[i].r.no);
+    }
+    lock();
+    char *text = s_e[i].text;
+    memmove(&s_e[i], &s_e[i + 1], (size_t)(s_n - i - 1) * sizeof(*s_e));
+    s_n--;
+    s_gen++;
+    unlock();
+    free(text);
+    s_rewrite = true;
+}
+
+/* The oldest one she has opened goes first, with its words; then the
+ * photo of the oldest sealed one, whose words stay. Never a favorite.
+ * s_file held */
 static bool photo_make_room(size_t need)
 {
     for (;;) {
@@ -223,6 +241,10 @@ static bool photo_make_room(size_t need)
             return false;
         }
         ESP_LOGI(TAG, "photo of flight %u makes room", (unsigned)s_e[hit].r.no);
+        if (s_e[hit].r.flags & F_OPENED) {
+            drop(hit);
+            continue;
+        }
         photo_unlink(s_e[hit].r.no);
         lock();
         s_e[hit].r.flags |= F_NO_PHOTO;
@@ -593,6 +615,27 @@ bool isoms_open(uint32_t no)
     return ok;
 }
 
+bool isoms_delete(uint32_t no)
+{
+    if (s_e == NULL || trip_is(no)) {
+        return false;
+    }
+    xSemaphoreTake(s_file, portMAX_DELAY);
+    int hit = -1;
+    for (int i = 0; i < s_n && hit < 0; i++) {
+        if (s_e[i].r.no == no) {
+            hit = i;
+        }
+    }
+    if (hit >= 0) {
+        drop(hit);
+        rewrite_file();   /* when it fails, the next record tries again */
+        ESP_LOGI(TAG, "flight %u deleted", (unsigned)no);
+    }
+    xSemaphoreGive(s_file);
+    return hit >= 0;
+}
+
 bool isoms_photo_next(uint32_t before, isoms_flight_t *out)
 {
     if (s_e == NULL) {
@@ -733,7 +776,7 @@ bool isoms_route(double *olat, double *olon, double *dlat, double *dlon)
     } else {
         return false;
     }
-    /* "lat, lon" from the settings; without it somewhere well to the east */
+    /* "lat, lon" from the settings; without it the Appleton area */
     char *end = NULL;
     double la = strtod(cfg->isoms_from, &end), lo = 0;
     bool set = end != cfg->isoms_from;
@@ -744,8 +787,8 @@ bool isoms_route(double *olat, double *olon, double *dlat, double *dlon)
               geo_haversine_km(la, lo, *dlat, *dlon) > 1.0;
     }
     if (!set) {
-        la = *dlat + (*dlat > 60.0 ? -4.0 : 4.0);
-        lo = *dlon + 11.0;
+        la = 44.26;     /* the Appleton area, Wisconsin */
+        lo = -88.41;
     }
     *olat = la;
     *olon = lo;
@@ -754,6 +797,9 @@ bool isoms_route(double *olat, double *olon, double *dlat, double *dlon)
 
 bool isoms_position(const isoms_flight_t *f, double *lat, double *lon, float *track)
 {
+    if (f->no == TRIP_FOCUS) {
+        return trip_loop_point(isoms_progress(f), lat, lon, track);
+    }
     double ola, olo, dla, dlo;
     if (trip_is(f->no) ? !trip_ends(f->no, &ola, &olo, &dla, &dlo, NULL, NULL, NULL, NULL)
                        : !isoms_route(&ola, &olo, &dla, &dlo)) {

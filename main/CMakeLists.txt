@@ -39,7 +39,6 @@ idf_component_register(
         "metar.c"
         "units.c"
         "extras.c"
-        "sgp4.c"
         "sky.c"
         "airspace.c"
         "regcountry.c"
@@ -55,8 +54,6 @@ idf_component_register(
         "img_drone.c"
         "jpeg_dec.c"
         "lang.c"
-        "mqtt_pub.c"
-        "notify.c"
         "obslog.c"
         "settings.c"
         "input_ctl.c"
@@ -79,7 +76,7 @@ idf_component_register(
         "font_pl_20.c"
     INCLUDE_DIRS "." ${BOARD_PORT_INC} "tab5"
     EMBED_TXTFILES "../assets/types.tsv"
-    REQUIRES esp_wifi esp_http_client esp_http_server esp-tls nvs_flash json spiffs esp_netif app_update mqtt
+    REQUIRES esp_wifi esp_http_client esp_http_server esp-tls nvs_flash json spiffs esp_netif app_update
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE LV_LVGL_H_INCLUDE_SIMPLE=1)

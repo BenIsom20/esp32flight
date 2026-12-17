@@ -4,6 +4,7 @@
 #include "lvgl.h"
 #include "flight_model.h"
 #include "isoms.h"
+#include "trip.h"
 
 /* Screens of the Isoms airline (family messages): the gold rows on top of
  * the plane list, the opened message, the logbook and the banner. A flight
@@ -11,6 +12,7 @@
  * figures from ui_isoms_data(). LVGL task, or with the LVGL lock held. */
 
 #define ISOMS_ROWS 5           /* waiting flights shown on top of the list */
+#define ISOMS_PLANES (1 + TRIP_CD_MAX + ISOMS_ROWS)   /* gold planes on a map */
 #define ISOMS_LOGO_CODE "~IS"  /* logos_get() code; no real airline has it */
 
 void ui_isoms_init(void);
@@ -25,16 +27,24 @@ int  ui_isoms_row_count(void);
 void ui_isoms_row_fill(int i, lv_obj_t *row);
 void ui_isoms_row_reset(lv_obj_t *row);   /* back to the look of a plane row */
 uint32_t ui_isoms_row_no(int i);          /* 0 when there is no such row */
+/* The countdowns share one row: the next one after "no", which the row
+ * shows from then on */
+uint32_t ui_isoms_cd_next(uint32_t no);
 
 /* The flight as an aircraft and its route. false when it does not exist. */
 bool ui_isoms_data(uint32_t no, aircraft_t *ac, route_info_t *rt, char *airline, size_t n);
 const char *ui_isoms_eta(void);           /* of the last ui_isoms_data() */
+/* Share of the route flown: from the clock for an Isoms flight, else from
+ * the position */
+double ui_isoms_route_progress(const route_info_t *rt, double lat, double lon);
 const lv_img_dsc_t *ui_isoms_logo(void);  /* the badge at airline logo size */
 
-/* Flights over the radar. place() turns a position into panel pixels and
- * says whether it is in view. */
+/* Flights over a map. place() turns a position into panel pixels and says
+ * whether it is in view. img holds the sprites, made on first use. */
 typedef bool (*isoms_place_t)(double lat, double lon, int *x, int *y);
-void ui_isoms_draw(lv_obj_t *panel, isoms_place_t place);
+void ui_isoms_draw(lv_obj_t *panel, isoms_place_t place, lv_obj_t *img[ISOMS_PLANES]);
+/* The flight drawn within r pixels of (x, y), 0 when none */
+uint32_t ui_isoms_pick(isoms_place_t place, int x, int y, int r);
 
 /* Opened flights show their message, others are selected on the detail view */
 void ui_isoms_open_flight(uint32_t no);

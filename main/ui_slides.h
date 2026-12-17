@@ -29,5 +29,5 @@ void ui_slides_photo(lv_obj_t *parent, uint32_t no, int x, int y, int w, int h);
 /* Picture buffers held, 0 to 2. Any task (for /metrics). */
 int ui_slides_buffers(void);
 
-/* Button that makes the photo a favourite */
+/* Button that makes the photo a favorite */
 lv_obj_t *ui_slides_heart(lv_obj_t *parent, const isoms_flight_t *f);

@@ -196,33 +196,6 @@ esp_err_t http_post_to_buffer_t(const char *url, const char *body,
     return ESP_OK;
 }
 
-esp_err_t http_post_text(const char *url, const char *body,
-                         const char *hdr_key, const char *hdr_val)
-{
-    esp_http_client_config_t config = {
-        .url = url,
-        .method = HTTP_METHOD_POST,
-        .timeout_ms = 10000,
-        .crt_bundle_attach = esp_crt_bundle_attach,
-        .user_agent = "esp32flight/0.4 (+https://github.com/theqkash/esp32flight)",
-    };
-    esp_http_client_handle_t client = esp_http_client_init(&config);
-    if (client == NULL) {
-        return ESP_FAIL;
-    }
-    if (hdr_key != NULL && hdr_val != NULL) {
-        esp_http_client_set_header(client, hdr_key, hdr_val);
-    }
-    esp_http_client_set_post_field(client, body, strlen(body));
-    esp_err_t err = esp_http_client_perform(client);
-    int status = esp_http_client_get_status_code(client);
-    esp_http_client_cleanup(client);
-    if (err == ESP_OK && (status < 200 || status >= 300)) {
-        err = ESP_FAIL;
-    }
-    return err;
-}
-
 static esp_http_client_handle_t s_ka_client[HTTP_KEEPALIVE_SLOTS];
 static sink_t s_ka_sink[HTTP_KEEPALIVE_SLOTS];
 
@@ -230,18 +203,6 @@ esp_err_t http_get_keepalive(int slot, const char *url,
                              char *buf, size_t buf_size, size_t *out_len)
 {
     return http_get_keepalive_t(slot, url, buf, buf_size, out_len, 12000);
-}
-
-static const char *s_ka_hdr_key[HTTP_KEEPALIVE_SLOTS];
-static const char *s_ka_hdr_val[HTTP_KEEPALIVE_SLOTS];
-
-void http_keepalive_set_header(int slot, const char *key, const char *val)
-{
-    if (slot < 0 || slot >= HTTP_KEEPALIVE_SLOTS) {
-        return;
-    }
-    s_ka_hdr_key[slot] = key;
-    s_ka_hdr_val[slot] = (val != NULL && val[0] != '\0') ? val : NULL;
 }
 
 esp_err_t http_get_keepalive_t(int slot, const char *url,
@@ -276,13 +237,6 @@ retry_fresh:
         }
     } else {
         esp_http_client_set_url(s_ka_client[slot], url);
-    }
-    if (s_ka_hdr_key[slot] != NULL) {
-        if (s_ka_hdr_val[slot] != NULL) {
-            esp_http_client_set_header(s_ka_client[slot], s_ka_hdr_key[slot], s_ka_hdr_val[slot]);
-        } else {
-            esp_http_client_delete_header(s_ka_client[slot], s_ka_hdr_key[slot]);
-        }
     }
 
     esp_err_t err = esp_http_client_perform(s_ka_client[slot]);

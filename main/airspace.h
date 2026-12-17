@@ -16,7 +16,7 @@
 typedef struct {
     char     name[40];
     char     tag[8];      /* on-screen label: "CTR D", "TMA", "R" ... */
-    int      type;        /* openAIP numeric type (colour group) */
+    int      type;        /* openAIP numeric type (color group) */
     uint32_t id;          /* hash of the openAIP id, shared by pieces */
     bool     closed;      /* whole ring: close it when drawing */
     int      n_points;
@@ -31,6 +31,4 @@ void airspace_preload(double home_lat, double home_lon);
 void airspace_poll(double home_lat, double home_lon);
 
 int  airspace_count(void);
-/* bumps whenever a new set of outlines is stored (web panel refetch) */
-int  airspace_version(void);
 const airspace_t *airspace_get(int idx);

@@ -1,9 +1,8 @@
 /* Desktop/Android stubs for device-only services: Wi-Fi belongs to the OS,
- * the web panel and MQTT publishing are v2 material. */
+ * the web panel is v2 material. */
 
 #include <string.h>
 
-#include "mqtt_pub.h"
 #include "wifi_mgr.h"
 
 esp_err_t wifi_mgr_start(void)
@@ -30,17 +29,6 @@ bool wifi_mgr_is_connected(void)
 {
     return true;
 }
-
-void mqtt_pub_start(void)
-{
-}
-
-void mqtt_pub_state(const char *json)
-{
-    (void)json;
-}
-
-void mqtt_pub_backlight_changed(void) { }
 
 /* waveshare_rgb_lcd_port.h API: the SDL window has no backlight */
 esp_err_t waveshare_esp32_s3_rgb_lcd_init(void) { return ESP_OK; }

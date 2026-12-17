@@ -42,13 +42,6 @@ esp_err_t http_post_to_buffer_t(const char *url, const char *body,
     return ESP_FAIL;
 }
 
-esp_err_t http_post_text(const char *url, const char *body,
-                         const char *hdr_key, const char *hdr_val)
-{
-    (void)url; (void)body; (void)hdr_key; (void)hdr_val;
-    return ESP_FAIL;
-}
-
 esp_err_t http_get_keepalive_t(int slot, const char *url,
                                char *buf, size_t buf_size, size_t *out_len,
                                int timeout_ms)

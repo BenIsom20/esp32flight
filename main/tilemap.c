@@ -451,51 +451,13 @@ static esp_err_t tile_http_cb(esp_http_client_event_t *evt)
 
 /* Fetch one tile (reusing the keep-alive connection) and blit it into dst
  * at (ox, oy). Returns false on failure. */
-/* Tile source selection (#31 follow-up): a custom {z}/{x}/{y} template
- * wins, then CARTO with the user's own key (native dark_all/light_all),
- * else OSM standard tiles restyled on the device. */
-static bool tile_source_is_osm(void)
-{
-    const settings_t *c = settings_get();
-    return c->tile_url[0] == '\0' && c->carto_key[0] == '\0';
-}
-
 static void tile_source_url(char *out, size_t n, int z, int tx, int ty)
 {
-    const settings_t *c = settings_get();
-    if (c->tile_url[0] != '\0') {
-        size_t o = 0;
-        for (const char *p = c->tile_url; *p != '\0' && o + 12 < n; p++) {
-            if (p[0] == '{' && p[2] == '}') {
-                int v = p[1] == 'z' ? z : p[1] == 'x' ? tx : p[1] == 'y' ? ty : -1;
-                if (v >= 0) {
-                    o += snprintf(out + o, n - o, "%d", v);
-                    p += 2;
-                    continue;
-                }
-            }
-            out[o++] = *p;
-        }
-        out[o] = '\0';
-        return;
-    }
-    if (c->carto_key[0] != '\0') {
-        snprintf(out, n, "https://basemaps.cartocdn.com/%s/%d/%d/%d.png?key=%s",
-                 c->map_light ? "light_all" : "dark_all", z, tx, ty, c->carto_key);
-        return;
-    }
     snprintf(out, n, "https://tile.openstreetmap.org/%d/%d/%d.png", z, tx, ty);
 }
 
 const char *tilemap_source_credit(void)
 {
-    const settings_t *c = settings_get();
-    if (c->tile_url[0] != '\0') {
-        return "\xC2\xA9 map data providers";
-    }
-    if (c->carto_key[0] != '\0') {
-        return "\xC2\xA9 OSM \xC2\xB7 \xC2\xA9 CARTO";
-    }
     return "\xC2\xA9 OpenStreetMap contributors";
 }
 
@@ -583,7 +545,7 @@ static bool blit_tile(esp_http_client_handle_t client, tile_sink_t *sink,
         } else if (cm->colortype == LCT_RGBA && cm->bitdepth == 8) {
             bpp = 4;
         } else {
-            /* odd format (16-bit, sub-byte palette, grey): take the
+            /* odd format (16-bit, sub-byte palette, gray): take the
              * classic converted path, those tiles are rare and small */
             free(rgba);
             rgba = NULL;
@@ -648,9 +610,7 @@ static bool blit_tile(esp_http_client_handle_t client, tile_sink_t *sink,
     }
 
     const bool light = settings_get()->map_light;
-    /* hoisted: calling tile_source_is_osm() per pixel multiplied the
-     * per-tile cost on every render (0.4.6 regression) */
-    const bool darken = !light && tile_source_is_osm();
+    const bool darken = !light;
     /* clip the x-range once per tile instead of testing every pixel */
     int x0 = ox < 0 ? -ox : 0;
     int x1 = ox + (int)w > dst_w ? dst_w - ox : (int)w;
@@ -785,7 +745,7 @@ static void blit_rain_tile(esp_http_client_handle_t client, tile_sink_t *sink,
                 cb = pc[2];
             } else {
                 /* bilinear with premultiplied color so transparent
-                   neighbours do not darken the echo edges */
+                   neighbors do not darken the echo edges */
                 int wx = fx & 0xFF;
                 int sx1 = sx + 1 < (int)w ? sx + 1 : sx;
                 const unsigned char *p00 = row0 + sx * 4;

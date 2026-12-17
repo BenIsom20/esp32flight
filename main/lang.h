@@ -34,8 +34,8 @@ typedef struct {
     /* settings tabs + new options */
     const char *tab_net, *tab_place, *tab_filters, *tab_integr, *tab_system;
     const char *cpa_lbl, *night_lbl, *night_from, *night_to, *amb_idle_lbl;
-    const char *lbl_ntfy, *lbl_mqtt, *lbl_fa, *lbl_watch, *lbl_webhook, *lbl_ladsb;
-    const char *hint_ntfy, *hint_mqtt, *hint_fa, *hint_webhook, *hint_ladsb;
+    const char *lbl_fa, *lbl_watch;
+    const char *hint_fa;
     const char *lbl_webpass;
     const char *cat_word;        /* ADS-B emitter category label */
     const char *sec_classes;             /* class filter section header */
@@ -43,15 +43,11 @@ typedef struct {
     const char *sec_layers, *rain_lbl;   /* precipitation overlay */
     const char *map_light_lbl;
     const char *retro_map_lbl;
-    const char *smooth_motion_lbl;
     const char *trails_lbl;
     const char *wide_traffic_lbl, *map_airports_lbl;
-    const char *sat_lbl, *aurora_lbl, *sat_more, *wind_aloft_fmt;
-    const char *asp_web_lbl, *asp_amb_lbl;
-    const char *sat_prefix, *rocket_stage;
-    const char *lbl_apl, *hint_apl;
+    const char *wind_aloft_fmt;
+    const char *asp_amb_lbl;
     const char *wake_display_lbl, *wake_radius_lbl;
-    const char *ladsb_use_lbl;
     const char *amb_style_lbl, *amb_style_opts;   /* screensaver style */
     const char *idle_mode_lbl, *idle_mode_opts;   /* order of idle_mode_t */
     const char *amb_loading;   /* screensaver placeholder before tiles land */
@@ -60,12 +56,11 @@ typedef struct {
     const char *sec_traffic, *sec_watch, *sec_alerts;
     const char *sec_look, *sec_screen, *sec_webpanel, *sec_updates;
     const char *cpa_scope_opts;  /* dropdown: interesting-only / all */
-    const char *iss_lbl, *sonde_lbl, *airspace_lbl, *taf_lbl;
+    const char *sonde_lbl, *airspace_lbl;
     const char *lbl_oaip, *hint_oaip;
-    const char *sec_maptiles, *lbl_carto, *hint_carto, *lbl_tileurl, *hint_tileurl;
     const char *route_lbl;
     const char *bright_lbl, *clk12_lbl, *brightctl_lbl;
-    const char *sec_notify, *sec_datasrc, *sec_smart;
+    const char *sec_datasrc;
     const char *sec_family, *lbl_tgtoken, *lbl_tgsenders, *lbl_isoms_from;
     const char *hint_tgtoken, *hint_tgsenders, *hint_isoms_from;
     const char *units_lbl, *units_opts;          /* aviation vs metric */
@@ -89,7 +84,7 @@ typedef struct {
     /* photo */
     const char *loading_photo, *no_photo;
     /* weather (WMO code description) */
-    const char *pin_near_lbl, *amb_sched_lbl, *lmerge_lbl;
+    const char *pin_near_lbl, *amb_sched_lbl;
     const char *track_fmt, *track_wait_fmt, *track_lbl, *track_on_lbl;
     const char *view_lbl, *view_from_lbl, *view_to_lbl, *view_elev_lbl;
     const char *amb_lbl_lbl, *views_lbl, *fa_limit_lbl;

@@ -63,58 +63,6 @@ const char *metar_home_icao(void)
     return s_home_icao;
 }
 
-static char s_taf[400];
-
-bool taf_fetch_for(const char *icao, char *out, size_t n)
-{
-    if (icao == NULL || icao[0] == '\0' || out == NULL || n == 0) {
-        return false;
-    }
-    char url[128];
-    snprintf(url, sizeof(url),
-             "https://aviationweather.gov/api/data/taf?ids=%s&format=raw", icao);
-    char *buf = malloc(2048);
-    if (buf == NULL) {
-        return false;
-    }
-    bool ok = false;
-    if (http_get_to_buffer_t(url, buf, 2048, NULL, 5000) == ESP_OK && buf[0] != '\0') {
-        /* collapse the pretty-printed continuation lines into one string */
-        size_t o = 0;
-        bool sp = false;
-        for (const char *c = buf; *c != '\0' && o + 1 < n; c++) {
-            if (*c == '\n' || *c == '\r' || *c == ' ') {
-                sp = o > 0;
-                continue;
-            }
-            if (sp) {
-                out[o++] = ' ';
-                sp = false;
-            }
-            if (o + 1 < n) {
-                out[o++] = *c;
-            }
-        }
-        out[o] = '\0';
-        ok = o > 0;
-        if (ok) {
-            ESP_LOGI(TAG, "TAF: %s", out);
-        }
-    }
-    free(buf);
-    return ok;
-}
-
-bool taf_fetch(const char *icao)
-{
-    return taf_fetch_for(icao, s_taf, sizeof(s_taf));
-}
-
-const char *taf_get(void)
-{
-    return s_taf;
-}
-
 /* Turn a raw METAR into a one-line human summary. Best-effort: unknown
  * groups are skipped, so odd stations degrade to fewer segments. */
 const char *metar_decode_raw(const char *raw, char *out, size_t n)

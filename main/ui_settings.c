@@ -42,36 +42,29 @@ static lv_obj_t *s_ta_ssid, *s_ta_pass, *s_ta_city, *s_ta_lat, *s_ta_lon;
 static lv_obj_t *s_ta_track, *s_sw_track, *s_ta_fa_limit;
 static lv_obj_t *s_sw_view, *s_ta_view_from, *s_ta_view_to, *s_ta_view_elev;
 static lv_obj_t *s_sw_amb_nolbl, *s_cb_views[5];
-static lv_obj_t *s_ta_watch, *s_ta_ntfy, *s_ta_mqtt, *s_ta_fa, *s_ta_webhook, *s_ta_ladsb;
+static lv_obj_t *s_ta_watch, *s_ta_fa;
 static lv_obj_t *s_ta_webpass;
 static lv_obj_t *s_ta_fltapt, *s_ta_altmin, *s_ta_altmax;
 static lv_obj_t *s_dd_cpa_scope, *s_dd_aptmode;
 static lv_obj_t *s_ta_night_from, *s_ta_night_to, *s_ta_amb_idle;
-static lv_obj_t *s_ta_amb_from, *s_ta_amb_to, *s_sw_amb_sched, *s_sw_pin_near, *s_sw_lmerge;
+static lv_obj_t *s_ta_amb_from, *s_ta_amb_to, *s_sw_amb_sched, *s_sw_pin_near;
 static lv_obj_t *s_ta_tgtoken, *s_ta_tgsend, *s_ta_isoms;
 static lv_obj_t *s_dd_networks, *s_dd_cities, *s_dd_theme;
 static lv_obj_t *s_sw_auto, *s_sw_ground, *s_sw_cpa, *s_sw_night;
 static lv_obj_t *s_sw_cls[FCLS_COUNT];
 static lv_obj_t *s_sw_rain;
-static lv_obj_t *s_sw_airsp, *s_sw_iss, *s_sw_sonde, *s_sw_taf;
+static lv_obj_t *s_sw_airsp, *s_sw_sonde;
 static lv_obj_t *s_ta_oaip;
-static lv_obj_t *s_ta_carto, *s_ta_tileurl;
 static lv_obj_t *s_sw_route;
 static lv_obj_t *s_sw_trails;
 static lv_obj_t *s_sw_wide;
 static lv_obj_t *s_sw_mapapts;
-static lv_obj_t *s_sw_sat;
-static lv_obj_t *s_sw_aurora;
-static lv_obj_t *s_sw_aspweb;
 static lv_obj_t *s_sw_aspamb;
-static lv_obj_t *s_ta_apl;
 static lv_obj_t *s_slider_bright, *s_sw_clk12, *s_sw_brightctl;
 static lv_obj_t *s_dd_units, *s_dd_metar, *s_sw_cycle, *s_sw_nauto;
 static lv_obj_t *s_dd_amb_style, *s_dd_idle;
 static lv_obj_t *s_sw_map_light;
-static lv_obj_t *s_sw_ladsb;
 static lv_obj_t *s_sw_retro_map;
-static lv_obj_t *s_sw_smooth;
 static lv_obj_t *s_sw_wake, *s_slider_wake, *s_wake_rad_label;
 static lv_obj_t *s_slider_radius, *s_radius_label;
 
@@ -395,9 +388,6 @@ static void save_cb(lv_event_t *e)
     cfg->show_trails = lv_obj_has_state(s_sw_trails, LV_STATE_CHECKED);
     cfg->wide_traffic = lv_obj_has_state(s_sw_wide, LV_STATE_CHECKED);
     cfg->map_airports = lv_obj_has_state(s_sw_mapapts, LV_STATE_CHECKED);
-    cfg->sat_enabled = lv_obj_has_state(s_sw_sat, LV_STATE_CHECKED);
-    cfg->aurora_enabled = lv_obj_has_state(s_sw_aurora, LV_STATE_CHECKED);
-    cfg->airspace_web = lv_obj_has_state(s_sw_aspweb, LV_STATE_CHECKED);
     cfg->airspace_amb = lv_obj_has_state(s_sw_aspamb, LV_STATE_CHECKED);
     cfg->clock_12h = lv_obj_has_state(s_sw_clk12, LV_STATE_CHECKED);
 #ifndef APKFLIGHT
@@ -409,17 +399,12 @@ static void save_cb(lv_event_t *e)
     }
 #endif
     cfg->airspace_enabled = lv_obj_has_state(s_sw_airsp, LV_STATE_CHECKED);
-    cfg->iss_enabled = lv_obj_has_state(s_sw_iss, LV_STATE_CHECKED);
     cfg->sonde_enabled = lv_obj_has_state(s_sw_sonde, LV_STATE_CHECKED);
-    cfg->taf_enabled = lv_obj_has_state(s_sw_taf, LV_STATE_CHECKED);
     strlcpy(cfg->openaip_key, lv_textarea_get_text(s_ta_oaip), sizeof(cfg->openaip_key));
-    strlcpy(cfg->carto_key, lv_textarea_get_text(s_ta_carto), sizeof(cfg->carto_key));
-    strlcpy(cfg->tile_url, lv_textarea_get_text(s_ta_tileurl), sizeof(cfg->tile_url));
     cfg->amb_style = (uint8_t)lv_dropdown_get_selected(s_dd_amb_style);
     cfg->idle_mode = (uint8_t)lv_dropdown_get_selected(s_dd_idle);
     cfg->map_light = lv_obj_has_state(s_sw_map_light, LV_STATE_CHECKED);
     cfg->retro_map = lv_obj_has_state(s_sw_retro_map, LV_STATE_CHECKED);
-    cfg->smooth_motion = lv_obj_has_state(s_sw_smooth, LV_STATE_CHECKED);
     cfg->wake_display = lv_obj_has_state(s_sw_wake, LV_STATE_CHECKED);
     cfg->wake_radius_nm = lv_slider_get_value(s_slider_wake);
     {
@@ -431,10 +416,7 @@ static void save_cb(lv_event_t *e)
     cfg->follow_mode = !lv_obj_has_state(s_sw_cycle, LV_STATE_CHECKED);
     cfg->night_auto = lv_obj_has_state(s_sw_nauto, LV_STATE_CHECKED);
     strlcpy(cfg->watch_regs, lv_textarea_get_text(s_ta_watch), sizeof(cfg->watch_regs));
-    strlcpy(cfg->ntfy_topic, lv_textarea_get_text(s_ta_ntfy), sizeof(cfg->ntfy_topic));
-    strlcpy(cfg->mqtt_uri, lv_textarea_get_text(s_ta_mqtt), sizeof(cfg->mqtt_uri));
     strlcpy(cfg->fa_key, lv_textarea_get_text(s_ta_fa), sizeof(cfg->fa_key));
-    strlcpy(cfg->apl_key, lv_textarea_get_text(s_ta_apl), sizeof(cfg->apl_key));
     {
         int lim = atoi(lv_textarea_get_text(s_ta_fa_limit));
         if (lim >= 10 && lim <= 20000) {
@@ -444,10 +426,6 @@ static void save_cb(lv_event_t *e)
     strlcpy(cfg->tg_token, lv_textarea_get_text(s_ta_tgtoken), sizeof(cfg->tg_token));
     strlcpy(cfg->tg_senders, lv_textarea_get_text(s_ta_tgsend), sizeof(cfg->tg_senders));
     strlcpy(cfg->isoms_from, lv_textarea_get_text(s_ta_isoms), sizeof(cfg->isoms_from));
-    strlcpy(cfg->webhook_url, lv_textarea_get_text(s_ta_webhook), sizeof(cfg->webhook_url));
-    strlcpy(cfg->local_adsb, lv_textarea_get_text(s_ta_ladsb), sizeof(cfg->local_adsb));
-    cfg->local_adsb_use = lv_obj_has_state(s_sw_ladsb, LV_STATE_CHECKED);
-    cfg->local_merge = lv_obj_has_state(s_sw_lmerge, LV_STATE_CHECKED);
 #ifndef APKFLIGHT   /* no web panel in the app - the field doesn't exist */
     strlcpy(cfg->web_pass, lv_textarea_get_text(s_ta_webpass), sizeof(cfg->web_pass));
 #endif
@@ -472,7 +450,7 @@ static void save_cb(lv_event_t *e)
     apk_settings_touch();
     close_overlay();
     if (new_theme) {
-        apk_restart();   /* most screens take their colours when built */
+        apk_restart();   /* most screens take their colors when built */
     }
     return;
 #else
@@ -799,92 +777,58 @@ void ui_settings_open(void)
     add_section(p, L()->sec_layers, 580);
     s_sw_rain = add_switch(p, L()->rain_lbl, 0, 612, cfg->rain_overlay);
     s_sw_airsp = add_switch(p, L()->airspace_lbl, 380, 612, cfg->airspace_enabled);
-    s_sw_iss = add_switch(p, L()->iss_lbl, 0, 664, cfg->iss_enabled);
-    s_sw_sonde = add_switch(p, L()->sonde_lbl, 380, 664, cfg->sonde_enabled);
-    s_sw_taf = add_switch(p, L()->taf_lbl, 0, 716, cfg->taf_enabled);
-    s_sw_route = add_switch(p, L()->route_lbl, 380, 716, cfg->show_route);
-    s_sw_view = add_switch(p, L()->view_lbl, 0, 838, cfg->view_enabled);
-    add_label(p, L()->view_from_lbl, 380, 820);
+    s_sw_sonde = add_switch(p, L()->sonde_lbl, 0, 664, cfg->sonde_enabled);
+    s_sw_route = add_switch(p, L()->route_lbl, 380, 664, cfg->show_route);
+    s_sw_trails = add_switch(p, L()->trails_lbl, 0, 716, cfg->show_trails);
+    s_sw_aspamb = add_switch(p, L()->asp_amb_lbl, 380, 716, cfg->airspace_amb);
+    s_sw_view = add_switch(p, L()->view_lbl, 0, 786, cfg->view_enabled);
+    add_label(p, L()->view_from_lbl, 380, 768);
     snprintf(buf, sizeof(buf), "%d", cfg->view_az_from);
-    s_ta_view_from = add_textarea(p, 380, 844, 110, buf, false);
-    add_label(p, L()->view_to_lbl, 510, 820);
+    s_ta_view_from = add_textarea(p, 380, 792, 110, buf, false);
+    add_label(p, L()->view_to_lbl, 510, 768);
     snprintf(buf, sizeof(buf), "%d", cfg->view_az_to);
-    s_ta_view_to = add_textarea(p, 510, 844, 110, buf, false);
-    add_label(p, L()->view_elev_lbl, 640, 820);
+    s_ta_view_to = add_textarea(p, 510, 792, 110, buf, false);
+    add_label(p, L()->view_elev_lbl, 640, 768);
     snprintf(buf, sizeof(buf), "%d", cfg->view_min_elev);
-    s_ta_view_elev = add_textarea(p, 640, 844, 100, buf, false);
-    s_sw_trails = add_switch(p, L()->trails_lbl, 0, 768, cfg->show_trails);
-    s_sw_wide = add_switch(p, L()->wide_traffic_lbl, 0, 912, cfg->wide_traffic);
-    s_sw_mapapts = add_switch(p, L()->map_airports_lbl, 380, 912, cfg->map_airports);
-    s_sw_sat = add_switch(p, L()->sat_lbl, 0, 964, cfg->sat_enabled);
-    s_sw_aurora = add_switch(p, L()->aurora_lbl, 380, 964, cfg->aurora_enabled);
-    s_sw_aspweb = add_switch(p, L()->asp_web_lbl, 0, 1016, cfg->airspace_web);
-    s_sw_aspamb = add_switch(p, L()->asp_amb_lbl, 380, 1016, cfg->airspace_amb);
+    s_ta_view_elev = add_textarea(p, 640, 792, 100, buf, false);
+    s_sw_wide = add_switch(p, L()->wide_traffic_lbl, 0, 860, cfg->wide_traffic);
+    s_sw_mapapts = add_switch(p, L()->map_airports_lbl, 380, 860, cfg->map_airports);
     /* extra bottom scroll margin so the last switch row sits comfortably above the bezel */
     lv_obj_t *flt_pad = lv_obj_create(p);
     lv_obj_set_size(flt_pad, 1, UISY(48));
-    lv_obj_set_pos(flt_pad, 0, UISY(1064));
+    lv_obj_set_pos(flt_pad, 0, UISY(908));
     lv_obj_set_style_bg_opa(flt_pad, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(flt_pad, 0, 0);
     lv_obj_clear_flag(flt_pad, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
     /* --- Integrations --- */
     p = tab_page(tv, L()->tab_integr);
-    add_section(p, L()->sec_notify, 0);
-    add_label(p, L()->lbl_ntfy, 0, 32);
-    s_ta_ntfy = add_textarea(p, 0, 56, 360, cfg->ntfy_topic, false);
-    add_hint(p, L()->hint_ntfy, 0, 102, 360);
-    add_label(p, L()->lbl_webhook, 380, 32);
-    s_ta_webhook = add_textarea(p, 380, 56, 360, cfg->webhook_url, false);
-    add_hint(p, L()->hint_webhook, 380, 102, 360);
-
-    add_section(p, L()->sec_datasrc, 154);
-    s_sw_ladsb = add_switch(p, L()->ladsb_use_lbl, 380, 148, cfg->local_adsb_use);
-    add_label(p, L()->lbl_fa, 0, 186);
-    s_ta_fa = add_textarea(p, 0, 210, 250, cfg->fa_key, false);
+    add_section(p, L()->sec_datasrc, 0);
+    add_label(p, L()->lbl_fa, 0, 32);
+    s_ta_fa = add_textarea(p, 0, 56, 250, cfg->fa_key, false);
     /* monthly AeroAPI budget (#37), next to the key it limits */
-    add_label(p, L()->fa_limit_lbl, 260, 186);
+    add_label(p, L()->fa_limit_lbl, 260, 32);
     snprintf(buf, sizeof(buf), "%d", cfg->fa_limit > 0 ? cfg->fa_limit : FA_DEFAULT_MONTHLY);
-    s_ta_fa_limit = add_textarea(p, 260, 210, 100, buf, false);
-    add_hint(p, L()->hint_fa, 0, 256, 360);
-    add_label(p, L()->lbl_ladsb, 380, 186);
-    s_ta_ladsb = add_textarea(p, 380, 210, 360, cfg->local_adsb, false);
-    add_hint(p, L()->hint_ladsb, 380, 256, 360);
-    s_sw_lmerge = add_switch(p, L()->lmerge_lbl, 380, 300, cfg->local_merge);
-    add_label(p, L()->lbl_oaip, 0, 356);
-    s_ta_oaip = add_textarea(p, 0, 380, 360, cfg->openaip_key, false);
-    add_hint(p, L()->hint_oaip, 0, 426, 360);
-    add_label(p, L()->lbl_apl, 380, 356);
-    s_ta_apl = add_textarea(p, 380, 380, 360, cfg->apl_key, false);
-    add_hint(p, L()->hint_apl, 380, 426, 360);
+    s_ta_fa_limit = add_textarea(p, 260, 56, 100, buf, false);
+    add_hint(p, L()->hint_fa, 0, 102, 360);
+    add_label(p, L()->lbl_oaip, 380, 32);
+    s_ta_oaip = add_textarea(p, 380, 56, 360, cfg->openaip_key, false);
+    add_hint(p, L()->hint_oaip, 380, 102, 360);
 
-    add_section(p, L()->sec_maptiles, 478);
-    add_label(p, L()->lbl_carto, 0, 510);
-    s_ta_carto = add_textarea(p, 0, 534, 360, cfg->carto_key, false);
-    add_hint(p, L()->hint_carto, 0, 580, 360);
-    add_label(p, L()->lbl_tileurl, 380, 510);
-    s_ta_tileurl = add_textarea(p, 380, 534, 360, cfg->tile_url, false);
-    add_hint(p, L()->hint_tileurl, 380, 580, 360);
-
-    add_section(p, L()->sec_smart, 632);
-    add_label(p, L()->lbl_mqtt, 0, 664);
-    s_ta_mqtt = add_textarea(p, 0, 688, 360, cfg->mqtt_uri, false);
-    add_hint(p, L()->hint_mqtt, 0, 734, 360);
-
-    add_section(p, L()->sec_family, 786);
-    add_label(p, L()->lbl_tgtoken, 0, 818);
-    s_ta_tgtoken = add_textarea(p, 0, 842, 360, cfg->tg_token, true);
-    add_hint(p, L()->hint_tgtoken, 0, 888, 360);
-    add_label(p, L()->lbl_tgsenders, 380, 818);
-    s_ta_tgsend = add_textarea(p, 380, 842, 360, cfg->tg_senders, false);
-    add_hint(p, L()->hint_tgsenders, 380, 888, 360);
-    add_label(p, L()->lbl_isoms_from, 0, 940);
-    s_ta_isoms = add_textarea(p, 0, 964, 360, cfg->isoms_from, false);
-    add_hint(p, L()->hint_isoms_from, 0, 1010, 360);
+    add_section(p, L()->sec_family, 154);
+    add_label(p, L()->lbl_tgtoken, 0, 186);
+    s_ta_tgtoken = add_textarea(p, 0, 210, 360, cfg->tg_token, true);
+    add_hint(p, L()->hint_tgtoken, 0, 256, 360);
+    add_label(p, L()->lbl_tgsenders, 380, 186);
+    s_ta_tgsend = add_textarea(p, 380, 210, 360, cfg->tg_senders, false);
+    add_hint(p, L()->hint_tgsenders, 380, 256, 360);
+    add_label(p, L()->lbl_isoms_from, 0, 308);
+    s_ta_isoms = add_textarea(p, 0, 332, 360, cfg->isoms_from, false);
+    add_hint(p, L()->hint_isoms_from, 0, 378, 360);
     char tg[160];
     telegram_status(tg, sizeof(tg));
-    add_label(p, "Status", 380, 940);
-    add_hint(p, tg, 380, 968, 360);
+    add_label(p, "Status", 380, 308);
+    add_hint(p, tg, 380, 336, 360);
 
     /* --- System --- */
     p = tab_page(tv, L()->tab_system);
@@ -933,8 +877,7 @@ void ui_settings_open(void)
     s_sw_map_light = add_switch(p, L()->map_light_lbl, 0, 596, cfg->map_light);
     s_sw_retro_map = add_switch(p, L()->retro_map_lbl, 380, 596, cfg->retro_map);
     s_sw_clk12 = add_switch(p, L()->clk12_lbl, 0, 648, cfg->clock_12h);
-    s_sw_smooth = add_switch(p, L()->smooth_motion_lbl, 0, 700, cfg->smooth_motion);
-    s_sw_wake = add_switch(p, L()->wake_display_lbl, 0, 752, cfg->wake_display);
+    s_sw_wake = add_switch(p, L()->wake_display_lbl, 0, 700, cfg->wake_display);
     add_label(p, L()->idle_mode_lbl, 380, 746);
     s_dd_idle = add_dropdown(p, 380, 770, 300, NULL);
     lv_dropdown_set_options(s_dd_idle, L()->idle_mode_opts);
