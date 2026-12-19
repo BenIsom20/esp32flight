@@ -200,14 +200,8 @@ void ui_isoms_row_fill(int i, lv_obj_t *row)
     snprintf(buf, sizeof(buf), "Isoms %u", isoms_flight_number(f->no));
     set_text(lv_obj_get_child(row, 0), buf);
     color_if_changed(lv_obj_get_child(row, 0), COL_GOLD);
-    char kind[24] = "COUNTDOWN";
-    for (int k = 0; k < s_cd_n && s_cd_n > 1; k++) {
-        if (s_cd[k] == f->no) {
-            snprintf(kind, sizeof(kind), "COUNTDOWN %d/%d", k + 1, s_cd_n);
-        }
-    }
     set_text(lv_obj_get_child(row, 1), down ? "LANDED" : !trip ? "SEALED" :
-                                        f->no == TRIP_FOCUS ? "FOCUS" : kind);
+                                        f->no == TRIP_FOCUS ? "FOCUS" : "COUNTDOWN");
     color_if_changed(lv_obj_get_child(row, 1), down || trip ? COL_GOLD : COL_DIM);
 
     ui_isoms_eta_text(f, eta, sizeof(eta));
@@ -216,7 +210,16 @@ void ui_isoms_row_fill(int i, lv_obj_t *row)
     /* the plane rows use an ASCII font, a name may need more */
     font_if_changed(lv_obj_get_child(row, 2), F_14);
     set_text(lv_obj_get_child(row, 2), buf);
-    lv_obj_add_flag(lv_obj_get_child(row, 3), LV_OBJ_FLAG_HIDDEN);
+    /* which of several countdowns, below the word: beside it there is no room */
+    lv_obj_t *nth = lv_obj_get_child(row, 3);
+    lv_obj_add_flag(nth, LV_OBJ_FLAG_HIDDEN);
+    for (int k = 0; k < s_cd_n && s_cd_n > 1; k++) {
+        if (s_cd[k] == f->no) {
+            snprintf(buf, sizeof(buf), "%d/%d", k + 1, s_cd_n);
+            set_text(nth, buf);
+            lv_obj_clear_flag(nth, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
 
     lv_obj_t *logo = lv_obj_get_child(row, 4);
     uint16_t zoom = (uint16_t)(256 * UISY(40) / 40);
@@ -432,6 +435,13 @@ static void ov_close_cb(lv_event_t *e)
     (void)e;
     ov_close();
     ui_clear_isoms();   /* back on the main screen without that flight */
+}
+
+void ui_isoms_close(void)
+{
+    if (s_ov != NULL) {
+        ov_close_cb(NULL);
+    }
 }
 
 /* ---- delete, after an "are you sure" ---- */

@@ -28,7 +28,6 @@
 #include "airports.h"
 #include "ui.h"
 #include "ui_settings.h"
-#include "ui_slides.h"
 #include "flight_model.h"
 #include "waveshare_rgb_lcd_port.h"
 
@@ -1585,7 +1584,6 @@ static esp_err_t metrics_get(httpd_req_t *req)
              "esp32flight_psram_total_bytes %u\n"
              "esp32flight_internal_heap_min_free_bytes %u\n"
              "esp32flight_psram_min_free_bytes %u\n"
-             "esp32flight_photo_buffers %d\n"
              "esp32flight_reset_reason %d\n"
              "esp32flight_uptime_seconds %lld\n",
              count, unique, alt, nearest,
@@ -1597,7 +1595,6 @@ static esp_err_t metrics_get(httpd_req_t *req)
              (unsigned)heap_caps_get_total_size(MALLOC_CAP_SPIRAM),
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM),
-             ui_slides_buffers(),
              (int)esp_reset_reason(),
              (long long)(esp_timer_get_time() / 1000000LL));
     httpd_resp_set_type(req, "text/plain; version=0.0.4");

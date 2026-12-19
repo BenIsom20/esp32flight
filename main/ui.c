@@ -3987,6 +3987,7 @@ static void amb_show(void)
     if (s_amb != NULL) {
         return;
     }
+    ui_isoms_close();   /* an open message would hold back the slideshow */
     idle_mode_t slides = settings_get()->idle_mode ? IDLE_SPLIT : IDLE_MAP;
     s_amb_retro = settings_get()->amb_style == 1 && s_retro_panel != NULL && slides == IDLE_MAP;
     if (s_amb_retro) {

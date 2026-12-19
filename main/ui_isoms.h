@@ -51,6 +51,7 @@ void ui_isoms_open_flight(uint32_t no);
 /* The message of a flight that has landed; does nothing while it is sealed */
 void ui_isoms_show_message(uint32_t no);
 void ui_isoms_open_logbook(void);
+void ui_isoms_close(void);                /* the open message or logbook, if any */
 void ui_isoms_banner_close(void);
 /* The gold banner; seconds 0 keeps it until it is tapped. A tap opens the flight. */
 void ui_isoms_banner(uint32_t no, const char *text, int seconds);   /* it would cover the selected flight */

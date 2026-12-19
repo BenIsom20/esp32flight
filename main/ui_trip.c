@@ -303,7 +303,7 @@ static void build_board(lv_obj_t *c, const uint32_t *no, int n)
         lv_obj_set_style_pad_all(row, UISY(6), 0);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_t *r = label(row, F_16, COL_GOLD, trip_cd_reason(no[i]));
-        lv_obj_set_width(r, UISX(250));
+        lv_obj_set_height(r, lv_font_get_line_height(F_16));   /* width: ui_trip_tick() */
         lv_label_set_long_mode(r, LV_LABEL_LONG_DOT);
         double a, b, x, y;
         const char *from = "";
@@ -311,11 +311,11 @@ static void build_board(lv_obj_t *c, const uint32_t *no, int n)
         ui_isoms_when(trip_cd_at(no[i]), when, sizeof(when));
         snprintf(buf, sizeof(buf), "ISM%u from %s, %s", isoms_flight_number(no[i]), from, when);
         lv_obj_t *d = label(row, F_14, lv_color_hex(0xb8c0cc), buf);
-        lv_obj_set_width(d, UISX(300));
+        lv_obj_set_width(d, UISX(375));
         lv_label_set_long_mode(d, LV_LABEL_LONG_DOT);
         lv_obj_set_pos(d, 0, UISY(24));
         s_cd_left[i] = label(row, F_20, lv_color_hex(0xffffff), "");
-        lv_obj_align(s_cd_left[i], LV_ALIGN_RIGHT_MID, -UISX(50), 0);
+        lv_obj_align(s_cd_left[i], LV_ALIGN_TOP_RIGHT, -UISX(50), -UISY(2));
         s_cd_no[i] = no[i];
         lv_obj_t *x_btn = button(row, LV_SYMBOL_CLOSE, false, cd_stop_cb, (intptr_t)no[i], 0, 0,
                                  UISX(40), UISY(40));
@@ -615,6 +615,12 @@ void ui_trip_tick(void)
             int left = isoms_seconds_left(&c);
             left_text(left < 0 ? 0 : left, buf, sizeof(buf));
             set_text(s_cd_left[i], c.state == ISOMS_LANDED ? "Landed" : buf);
+            /* the reason gets what the time leaves free, the rest as dots */
+            lv_point_t sz;
+            lv_txt_get_size(&sz, lv_label_get_text(s_cd_left[i]), F_20, 0, 0, LV_COORD_MAX,
+                            LV_TEXT_FLAG_NONE);
+            lv_obj_set_width(lv_obj_get_child(lv_obj_get_parent(s_cd_left[i]), 0),
+                             UISX(366) - sz.x);
         }
     }
     bool cd = n > 0;

@@ -188,6 +188,10 @@ also rewrites the assets partition, which erases messages and photos.
 
 # Crossfade with a second buffer, 16 December 2026 (later)
 
+**Removed again on 19 December 2026.** On the board the second buffer was given back for want of
+memory, so the slideshow has one 375 KB buffer again and fades through black. The
+`esp32flight_photo_buffers` line in `/metrics` went with it. What follows is history.
+
 The fade to black could stay black for a while, because the next photo was only decoded once the
 screen was dark. Now, when memory allows, the slideshow holds **two** picture buffers. The next
 photo is decoded into the second one while the current photo is still showing, and then they
