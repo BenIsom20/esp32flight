@@ -20,7 +20,7 @@
 #define ISOMS_OWNER     "Cady"
 #define ISOMS_ORIGIN    "Isoms International"
 #define ISOMS_MAX       100         /* flights kept in the logbook */
-#define ISOMS_FLIGHT_S  (15 * 60)
+#define ISOMS_FLIGHT_S  (15 * 60)   /* unless the sender has a time of their own */
 
 #define ISOMS_PHOTOS     40                  /* kept at once */
 #define ISOMS_PHOTO_ROOM (4 * 1024 * 1024)   /* for all of them together */

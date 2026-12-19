@@ -31,7 +31,8 @@ LV_IMG_DECLARE(img_isoms);
 
 static lv_obj_t *s_btn;
 static lv_obj_t *s_page, *s_kb, *s_f_left, *s_f_bar, *s_c_msg;
-static lv_obj_t *s_time_lbl, *s_take, *s_flash, *s_amb_cd, *s_amb_clock;
+static lv_obj_t *s_time_lbl, *s_take, *s_flash;
+static lv_obj_t *s_amb_cd, *s_amb_clock, *s_amb_wx;   /* on the screensaver */
 static lv_obj_t *s_cd_left[TRIP_CD_MAX];   /* time left on each board row */
 static uint32_t  s_cd_no[TRIP_CD_MAX];
 static lv_timer_t *s_flash_t;
@@ -289,33 +290,43 @@ static void build_focus(lv_obj_t *c)
            UISY(52));
 }
 
-/* the departure board: every countdown, soonest first */
+static int text_height(const char *text, const lv_font_t *font, int w)
+{
+    lv_point_t sz;
+    lv_txt_get_size(&sz, text, font, 0, 0, w, LV_TEXT_FLAG_NONE);
+    return sz.y;
+}
+
+/* the departure board: every countdown, soonest first. The reason has two
+ * lines, enough for all of it. */
 static void build_board(lv_obj_t *c, const uint32_t *no, int n)
 {
     char buf[96], when[32];
+    const int w = UISX(376), two = 2 * lv_font_get_line_height(F_16);
+    const int line_y = two + UISY(2), row_h = line_y + lv_font_get_line_height(F_16) + UISY(10);
     for (int i = 0; i < n; i++) {
         lv_obj_t *row = lv_obj_create(c);
-        lv_obj_set_pos(row, 0, UISY(36) + i * UISY(64));
-        lv_obj_set_size(row, LV_PCT(100), UISY(58));
+        lv_obj_set_pos(row, 0, UISY(36) + i * (row_h + UISY(5)));
+        lv_obj_set_size(row, LV_PCT(100), row_h);
         lv_obj_set_style_bg_color(row, lv_color_hex(0x10141c), 0);
         lv_obj_set_style_border_width(row, 0, 0);
         lv_obj_set_style_radius(row, UISY(8), 0);
-        lv_obj_set_style_pad_all(row, UISY(6), 0);
+        lv_obj_set_style_pad_hor(row, UISY(8), 0);
+        lv_obj_set_style_pad_ver(row, UISY(5), 0);
         lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_t *r = label(row, F_16, COL_GOLD, trip_cd_reason(no[i]));
-        lv_obj_set_height(r, lv_font_get_line_height(F_16));   /* width: ui_trip_tick() */
+        const char *reason = trip_cd_reason(no[i]);
+        const lv_font_t *font = text_height(reason, F_16, w) > two ? F_14 : F_16;
+        int h = text_height(reason, font, w);
+        h = h > two ? two : h;                  /* only for a reason of nothing but Ws */
+        lv_obj_t *r = label(row, font, COL_GOLD, reason);
         lv_label_set_long_mode(r, LV_LABEL_LONG_DOT);
-        double a, b, x, y;
-        const char *from = "";
-        trip_ends(no[i], &a, &b, &x, &y, NULL, &from, NULL, NULL);
+        lv_obj_set_size(r, w, h);
+        lv_obj_set_pos(r, 0, (two - h) / 2);
         ui_isoms_when(trip_cd_at(no[i]), when, sizeof(when));
-        snprintf(buf, sizeof(buf), "ISM%u from %s, %s", isoms_flight_number(no[i]), from, when);
-        lv_obj_t *d = label(row, F_14, lv_color_hex(0xb8c0cc), buf);
-        lv_obj_set_width(d, UISX(375));
-        lv_label_set_long_mode(d, LV_LABEL_LONG_DOT);
-        lv_obj_set_pos(d, 0, UISY(24));
-        s_cd_left[i] = label(row, F_20, lv_color_hex(0xffffff), "");
-        lv_obj_align(s_cd_left[i], LV_ALIGN_TOP_RIGHT, -UISX(50), -UISY(2));
+        snprintf(buf, sizeof(buf), "ISM%u, %s", isoms_flight_number(no[i]), when);
+        lv_obj_set_pos(label(row, F_14, lv_color_hex(0xb8c0cc), buf), 0, line_y + UISY(1));
+        s_cd_left[i] = label(row, F_16, lv_color_hex(0xffffff), "");
+        lv_obj_align(s_cd_left[i], LV_ALIGN_TOP_RIGHT, -UISX(48), line_y);
         s_cd_no[i] = no[i];
         lv_obj_t *x_btn = button(row, LV_SYMBOL_CLOSE, false, cd_stop_cb, (intptr_t)no[i], 0, 0,
                                  UISX(40), UISY(40));
@@ -325,8 +336,8 @@ static void build_board(lv_obj_t *c, const uint32_t *no, int n)
         button(c, LV_SYMBOL_PLUS "  New countdown", true, cd_form_cb, 1, 0, UISY(320),
                LV_PCT(100), UISY(52));
     } else {
-        lv_obj_t *full = label(c, F_14, COL_DIM, "Four countdowns at most: cancel one for a new one.");
-        lv_obj_set_pos(full, 0, UISY(300));
+        lv_obj_t *full = label(c, F_14, COL_DIM, "Four at most: cancel one for a new one");
+        lv_obj_align(full, LV_ALIGN_TOP_RIGHT, 0, UISY(4));
     }
 }
 
@@ -533,19 +544,55 @@ static void take_show(uint32_t no)
 
 /* ---------- the countdown on the screensaver, beside its clock ---------- */
 
-void ui_trip_ambient(lv_obj_t *parent, lv_obj_t *clock)
+/* The time left, and under it all of the reason, in what the clock and the
+ * weather leave free. Only touches what changed. */
+static void amb_layout(const char *left, const char *reason)
+{
+    const lv_font_t *font = F_16;
+    const int gap = UISX(8), pad = 2 * UISY(6);
+    lv_obj_t *t = lv_obj_get_child(s_amb_cd, 0), *r = lv_obj_get_child(s_amb_cd, 1);
+    lv_obj_update_layout(s_amb_cd);
+    int x = lv_obj_get_x2(s_amb_clock) + gap, y = lv_obj_get_y(s_amb_clock);
+    int w = lv_obj_get_x(s_amb_wx) - gap - x - pad;
+    if (w < UISX(200)) {               /* a long weather text: under the clock */
+        x = lv_obj_get_x(s_amb_clock);
+        y = lv_obj_get_y2(s_amb_clock) + gap;
+        w = UISX(360);
+    }
+    lv_point_t a, b;
+    lv_txt_get_size(&a, left, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    lv_txt_get_size(&b, reason, font, 0, 0, w, LV_TEXT_FLAG_NONE);
+    w = (a.x > b.x ? a.x : b.x) + 1;
+    set_text(t, left);
+    set_text(r, reason);
+    if (lv_obj_get_width(r) != w) {
+        lv_obj_set_width(r, w);
+    }
+    if (lv_obj_get_x(s_amb_cd) != x || lv_obj_get_y(s_amb_cd) != y ||
+        lv_obj_get_width(s_amb_cd) != w + pad || lv_obj_get_height(s_amb_cd) != a.y + b.y + pad) {
+        lv_obj_set_pos(s_amb_cd, x, y);
+        lv_obj_set_size(s_amb_cd, w + pad, a.y + b.y + pad);
+    }
+}
+
+void ui_trip_ambient(lv_obj_t *parent, lv_obj_t *clock, lv_obj_t *weather)
 {
     s_amb_cd = NULL;                   /* the old one died with its screensaver */
     s_amb_clock = clock;
+    s_amb_wx = weather;
     if (parent == NULL) {
         return;
     }
-    s_amb_cd = label(parent, UIFONT(&font_pl_16, &font_pl_10), lv_color_hex(0xffffff), "");
+    s_amb_cd = lv_obj_create(parent);
+    lv_obj_remove_style_all(s_amb_cd);
+    lv_obj_clear_flag(s_amb_cd, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    label(s_amb_cd, F_16, COL_GOLD, "");
+    lv_obj_t *r = label(s_amb_cd, F_16, lv_color_hex(0xffffff), "");
+    lv_label_set_long_mode(r, LV_LABEL_LONG_WRAP);
+    lv_obj_set_y(r, lv_font_get_line_height(F_16));
     lv_obj_set_style_bg_color(s_amb_cd, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(s_amb_cd, LV_OPA_40, 0);
     lv_obj_set_style_pad_all(s_amb_cd, UISY(6), 0);
-    lv_obj_set_style_max_width(s_amb_cd, UISX(440), 0);
-    lv_label_set_long_mode(s_amb_cd, LV_LABEL_LONG_DOT);
     lv_obj_add_flag(s_amb_cd, LV_OBJ_FLAG_HIDDEN);
     ui_trip_tick();
 }
@@ -600,12 +647,9 @@ void ui_trip_tick(void)
         bool show = n > 0 && trip_get(cds[0], &c) && c.state != ISOMS_LANDED;
         if (show) {
             int left = isoms_seconds_left(&c);
-            char t[32];
-            left_text(left < 0 ? 0 : left, t, sizeof(t));
-            snprintf(buf, sizeof(buf), "%s until %s", t, trip_cd_reason(cds[0]));
-            set_text(s_amb_cd, buf);
+            left_text(left < 0 ? 0 : left, buf, sizeof(buf));
+            amb_layout(buf, trip_cd_reason(cds[0]));
             lv_obj_clear_flag(s_amb_cd, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_align_to(s_amb_cd, s_amb_clock, LV_ALIGN_OUT_RIGHT_MID, UISX(8), 0);
         } else {
             lv_obj_add_flag(s_amb_cd, LV_OBJ_FLAG_HIDDEN);
         }
@@ -615,12 +659,6 @@ void ui_trip_tick(void)
             int left = isoms_seconds_left(&c);
             left_text(left < 0 ? 0 : left, buf, sizeof(buf));
             set_text(s_cd_left[i], c.state == ISOMS_LANDED ? "Landed" : buf);
-            /* the reason gets what the time leaves free, the rest as dots */
-            lv_point_t sz;
-            lv_txt_get_size(&sz, lv_label_get_text(s_cd_left[i]), F_20, 0, 0, LV_COORD_MAX,
-                            LV_TEXT_FLAG_NONE);
-            lv_obj_set_width(lv_obj_get_child(lv_obj_get_parent(s_cd_left[i]), 0),
-                             UISX(366) - sz.x);
         }
     }
     bool cd = n > 0;

@@ -1515,7 +1515,17 @@ static void render_map_panel(void)
 
     lv_label_set_text(s_mb_callsign, ac->callsign[0] ? ac->callsign : ac->hex);
     const char *airline = s_shown[s_selected].airline;
-    if (airline[0]) {
+    /* the reason of a countdown may take two lines: it gets the first one too,
+     * the flight number is in the list beside it */
+    bool cd = s_selected == ISOMS_SLOT && trip_is_cd(s_isoms_no);
+    lv_obj_set_y(s_mb_type, cd ? 0 : UISY(30));
+    lv_obj_set_width(s_mb_type, cd ? SCR_W - LIST_W - UISX(20 + 24 + 60) : LV_SIZE_CONTENT);
+    lv_obj_set_style_text_font(s_mb_type, cd ? UIFONT(&font_pl_16, &font_pl_10)
+                                             : UIFONT(&font_pl_14, &font_pl_8), 0);
+    if (cd) {
+        lv_label_set_text(s_mb_callsign, "");
+        lv_label_set_text(s_mb_type, trip_cd_reason(s_isoms_no));
+    } else if (airline[0]) {
         lv_label_set_text_fmt(s_mb_type, "%s  -  %s", airline,
                               ac->type_desc[0] ? ac->type_desc : ac->type_icao);
     } else {
@@ -3688,10 +3698,11 @@ static void render_ambient(void)
         }
         aircraft_t iac;
         route_info_t irt;
-        char iname[48];
+        char iname[TRIP_REASON_MAX];
         if (s_amb_card.box != NULL && s_amb_isoms_no != 0 &&
             ui_isoms_data(s_amb_isoms_no, &iac, &irt, iname, sizeof(iname))) {
-            flight_card_update(&s_amb_card, iac.callsign, iname, iac.type_desc, ISOMS_LOGO_CODE,
+            flight_card_update(&s_amb_card, iac.callsign, iname,
+                               trip_is_cd(s_amb_isoms_no) ? "" : iac.type_desc, ISOMS_LOGO_CODE,
                                &irt, iac.lat, iac.lon, true, iac.alt_baro_ft, iac.on_ground,
                                iac.gs_kts, iac.dist_nm);
             lv_obj_clear_flag(s_amb_card.box, LV_OBJ_FLAG_HIDDEN);
@@ -3851,7 +3862,7 @@ static void amb_close(void)
            found on the 7B: weather tick after an ambient cycle) */
         s_amb_clock = NULL;
         s_amb_wx = NULL;
-        ui_trip_ambient(NULL, NULL);
+        ui_trip_ambient(NULL, NULL, NULL);
         s_amb_note = NULL;
         memset(s_amb_isoms, 0, sizeof(s_amb_isoms));
         s_amb_isoms_no = 0;
@@ -4105,7 +4116,6 @@ static void amb_show(void)
     lv_obj_set_style_pad_all(s_amb_clock, UISY(8), 0);
     lv_obj_align(s_amb_clock, LV_ALIGN_TOP_LEFT, UISX(10), UISY(8));
     lv_label_set_text(s_amb_clock, "");
-    ui_trip_ambient(s_amb, s_amb_clock);
 
     s_amb_wx = make_label(s_amb, UIFONT(&font_pl_16, &font_pl_10), lv_color_hex(0xdddddd));
     lv_obj_set_style_bg_color(s_amb_wx, lv_color_hex(0x000000), 0);
@@ -4113,6 +4123,7 @@ static void amb_show(void)
     lv_obj_set_style_pad_all(s_amb_wx, UISY(6), 0);
     lv_obj_align(s_amb_wx, LV_ALIGN_TOP_RIGHT, -UISX(10), UISY(12));
     lv_label_set_text(s_amb_wx, s_weather_txt);
+    ui_trip_ambient(s_amb, s_amb_clock, s_amb_wx);
 
     /* home-area tiles for the whole screen */
     amb_spawn_tiles();
@@ -5230,6 +5241,43 @@ static void render_list_selection(void)
     }
 }
 
+/* The names beside the logo. A flight of ours has a button there and may
+ * carry the long reason of a countdown: that wraps, the others have the line
+ * to themselves. */
+static void detail_names(const char *type)
+{
+    const int x = lv_obj_get_style_x(s_airline_label, 0);
+    const int y = s_big ? UISY(56) : UISY(38), btn_h = s_big ? UISY(48) : UISY(40);
+    int type_y = s_big ? UISY(88) : UISY(62);
+    bool ours = s_selected == ISOMS_SLOT, show = true;
+    lv_coord_t w = LV_SIZE_CONTENT;
+    if (ours && trip_is(s_isoms_no)) {   /* a small button, on the line of the callsign */
+        lv_obj_set_size(s_btn_isoms, s_big ? UISX(130) : UISX(104), btn_h);
+        lv_obj_align(s_btn_isoms, LV_ALIGN_TOP_RIGHT, s_big ? -UISX(128) : -UISX(104), 0);
+        w = DTL_W - x;
+        if (trip_is_cd(s_isoms_no)) {
+            lv_label_set_text(s_airline_label, trip_cd_reason(s_isoms_no));   /* all of it */
+        }
+    } else if (ours) {
+        int bw = s_big ? UISX(230) : UISX(190);
+        lv_obj_set_size(s_btn_isoms, bw, btn_h);
+        lv_obj_align(s_btn_isoms, LV_ALIGN_TOP_RIGHT, 0, s_big ? UISY(60) : UISY(50));
+        w = DTL_W - x - bw - UISX(8);
+    }
+    if (ours) {
+        lv_point_t sz;
+        lv_txt_get_size(&sz, lv_label_get_text(s_airline_label), s_f_name, 0, 0, w,
+                        LV_TEXT_FLAG_NONE);
+        if (y + sz.y + UISY(4) > type_y) {
+            type_y = y + sz.y + UISY(4);
+        }
+        show = type_y + lv_font_get_line_height(s_f_name) <= UISY(108) + DTL_Y1;
+    }
+    lv_obj_set_width(s_airline_label, w);
+    lv_obj_set_y(s_type_label, type_y);
+    lv_label_set_text(s_type_label, show ? type : "");
+}
+
 static void render_detail(void)
 {
     if (!have_selection()) {
@@ -5269,7 +5317,7 @@ static void render_detail(void)
     if (s_selected == ISOMS_SLOT) {
         bool trip = trip_is(s_isoms_no), down = ac->on_ground || trip;
         lv_obj_t *l = lv_obj_get_child(s_btn_isoms, 0);
-        lv_label_set_text(l, trip ? LV_SYMBOL_BELL "  Timers" :
+        lv_label_set_text(l, trip ? LV_SYMBOL_BELL " Timers" :
                              down ? LV_SYMBOL_ENVELOPE "  Open message"
                                   : LV_SYMBOL_ENVELOPE "  Sealed");
         lv_obj_set_style_text_color(l, down ? lv_color_hex(0x2a1d00) : COL_DIM, 0);
@@ -5290,11 +5338,7 @@ static void render_detail(void)
         lv_label_set_text(s_airline_label, s_shown[s_selected].airline);
     }
 
-    if (ac->type_desc[0]) {
-        lv_label_set_text(s_type_label, ac->type_desc);
-    } else {
-        lv_label_set_text(s_type_label, ac->type_icao);
-    }
+    detail_names(ac->type_desc[0] ? ac->type_desc : ac->type_icao);
 
     /* Logo or fallback badge with airline ICAO */
     const char *code = airline_code(ac, rt);

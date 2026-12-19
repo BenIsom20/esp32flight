@@ -21,6 +21,11 @@ static const char *TAG = "slides";
 #define DWELL_MS     10000            /* each photo stays this long */
 #define EMPTY_MS     (30 * 1000)      /* nothing to show: look again */
 #define FADE_MS      600              /* to black and back */
+#define TURN_MS      250              /* a page of words goes, or comes */
+#define PAGE_MS      6000             /* a page of a long caption, at least */
+#define READ_MS(n)   (2000 + 55 * (int)(n))   /* time to read n characters */
+#define LINES_SHORT  3                /* up to here one page of big letters */
+#define LINES_PAGE   4                /* of a long caption */
 
 #define F_20 UIFONT(&font_pl_20, &font_pl_12)
 #define F_16 UIFONT(&font_pl_16, &font_pl_10)
@@ -335,7 +340,12 @@ static uint32_t      s_cur;           /* shown or asked for last, 0 = start of a
 static uint32_t      s_seen;          /* the one on the screen */
 static int           s_round_n;       /* shown in this round */
 static int64_t       s_resume_ms;     /* pane hidden: when to begin a round */
-static int64_t       s_since_ms;
+static int64_t       s_since_ms;      /* this photo, or this page of its words */
+static char         *s_words;         /* all the words of the photo on the screen */
+static const char   *s_rest;          /* those after the page that is shown */
+static const lv_font_t *s_font;
+static int           s_page_w, s_page_lines, s_page_ms;
+static int           s_page_i, s_pages;
 
 static int64_t now_ms(void)
 {
@@ -392,29 +402,129 @@ static void fade_cb(void *pane, int32_t v)
     }
 }
 
+/* Where the next "lines" lines of t end; *got counts those that are there */
+static const char *lines_end(const char *t, int lines, int *got)
+{
+    int n = 0;
+    while (n < lines && *t != '\0') {
+        uint32_t len = _lv_txt_get_next_line(t, s_font, 0, s_page_w, NULL, LV_TEXT_FLAG_NONE);
+        if (len == 0) {
+            break;
+        }
+        t += len;
+        n++;
+    }
+    if (got != NULL) {
+        *got = n;
+    }
+    return t;
+}
+
+/* a page does not begin with the gap before it */
+static const char *skip_gap(const char *t)
+{
+    return t + strspn(t, " \n");
+}
+
+static void page_show(const char *from, int i)
+{
+    const char *end = lines_end(from, s_page_lines, NULL);
+    char *cut = s_words + (end - s_words), was = *cut;
+    *cut = '\0';
+    lv_label_set_text(s_text, from);
+    s_page_ms = READ_MS(strlen(from));
+    *cut = was;
+    s_rest = skip_gap(end);
+    s_page_i = i;
+    int least = s_pages > 1 ? PAGE_MS : DWELL_MS;
+    s_page_ms = s_page_ms < least ? least : s_page_ms;
+    isoms_flight_t f;
+    if (isoms_get(s_cur, &f)) {
+        if (s_pages > 1) {
+            lv_label_set_text_fmt(s_from, "from %s   %d/%d", f.sender, i + 1, s_pages);
+        } else {
+            lv_label_set_text_fmt(s_from, "from %s", f.sender);
+        }
+    }
+}
+
+/* A short caption stands in big letters beside the heart. A longer one takes
+ * the whole width in smaller letters, page by page while the photo stays. */
 static void words_set(const isoms_flight_t *f)
 {
     const int w = s_show.w, h = s_show.h;
-    const int edge = UISX(12), heart = UISX(64);
+    const int edge = UISX(12), heart = UISX(64), space = UISY(4);
 
-    char *text = isoms_text(f->no);
-    const char *words = text != NULL ? text : "";
-    int bw = w - 2 * edge - heart;
-    lv_point_t sz;
-    lv_txt_get_size(&sz, words, F_20, 0, UISY(4), bw, LV_TEXT_FLAG_NONE);
-    int line_h = lv_font_get_line_height(F_20) + UISY(4);
-    int bh = words[0] == '\0' ? 0 : sz.y > 3 * line_h ? 3 * line_h : sz.y;
-    lv_label_set_text(s_text, words);
-    free(text);
-    lv_obj_set_size(s_text, bw, bh);
-    lv_label_set_text_fmt(s_from, "from %s", f->sender);
+    lv_anim_del(s_text, NULL);        /* a page that was turning */
+    free(s_words);
+    s_words = isoms_text(f->no);
+    const char *words = s_words != NULL ? s_words : "";
     int y = h - edge - lv_font_get_line_height(F_16);
     lv_obj_set_pos(s_from, edge, y);
-    lv_obj_set_pos(s_text, edge, y - bh - UISY(4));
-    int top = y - bh - UISY(14);
+    y -= space;
+
+    int lines;
+    s_pages = 1;
+    s_font = F_20;
+    s_page_w = w - 2 * edge - heart;
+    s_page_lines = LINES_SHORT;
+    if (*lines_end(words, LINES_SHORT, &lines) != '\0') {
+        s_font = F_16;
+        s_page_w = w - 2 * edge;
+        y = h - UISY(50);             /* above the heart */
+        lines_end(words, INT16_MAX, &lines);
+        /* about as many lines on each page, not one lost word on the last */
+        int pages = (lines + LINES_PAGE - 1) / LINES_PAGE;
+        s_page_lines = lines = (lines + pages - 1) / pages;
+        s_pages = 0;
+        for (const char *t = words; *t != '\0'; s_pages++) {
+            t = skip_gap(lines_end(t, s_page_lines, NULL));
+        }
+    }
+    int bh = lines * (lv_font_get_line_height(s_font) + space);
+    lv_obj_set_style_text_font(s_text, s_font, 0);
+    lv_obj_set_size(s_text, s_page_w, bh);
+    lv_obj_set_pos(s_text, edge, y - bh);
+    int top = y - bh - UISY(10);
     lv_obj_set_pos(s_strip, 0, top);
     lv_obj_set_size(s_strip, w, h - top);
     heart_set(s_heart, f);
+    if (s_words != NULL) {
+        page_show(s_words, 0);
+    } else {
+        lv_label_set_text(s_text, "");
+        lv_label_set_text_fmt(s_from, "from %s", f->sender);
+        s_page_ms = DWELL_MS;
+        s_rest = "";
+    }
+}
+
+/* ---- the next page of a long caption ---- */
+
+static void turn_cb(void *text, int32_t v)
+{
+    lv_obj_set_style_opa(text, (lv_opa_t)v, 0);
+}
+
+static void turn(bool in, lv_anim_ready_cb_t done)
+{
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, s_text);      /* goes with the label when it is deleted */
+    lv_anim_set_exec_cb(&a, turn_cb);
+    lv_anim_set_values(&a, in ? LV_OPA_TRANSP : LV_OPA_COVER, in ? LV_OPA_COVER : LV_OPA_TRANSP);
+    lv_anim_set_time(&a, TURN_MS);
+    lv_anim_set_ready_cb(&a, done);
+    lv_anim_start(&a);
+}
+
+static void turned_cb(lv_anim_t *a)
+{
+    (void)a;
+    bool more = s_rest[0] != '\0';    /* else back to the first page */
+    page_show(more ? s_rest : s_words, more ? s_page_i + 1 : 0);
+    s_since_ms = now_ms();
+    turn(true, NULL);
 }
 
 static void next_photo(void);
@@ -486,6 +596,22 @@ static void next_photo(void)
     s_resume_ms = now_ms() + EMPTY_MS;
 }
 
+/* Begin anywhere among the photos, not always with the newest; from there on
+ * they come in their order. The moment the idle screen came up is the dice. */
+static void start_anywhere(void)
+{
+    isoms_flight_t f;
+    int n = 0;
+    for (uint32_t no = 0; isoms_photo_next(no, &f); no = f.no) {
+        n++;
+    }
+    s_cur = 0;
+    for (int skip = n > 0 ? (int)(esp_timer_get_time() % n) : 0;
+         skip > 0 && isoms_photo_next(s_cur, &f); skip--) {
+        s_cur = f.no;
+    }
+}
+
 /* LVGL lock held: the decode of the photo for the black pane has ended */
 static void show_loaded(void)
 {
@@ -514,10 +640,14 @@ static void show_step(int64_t now)
         next_photo();                 /* a message took its buffer meanwhile */
         return;
     }
-    if (now - s_since_ms < DWELL_MS) {
+    if (now - s_since_ms < s_page_ms) {
         return;
     }
-    if (only_one()) {
+    bool only = only_one();
+    if (s_rest[0] != '\0' || (only && s_pages > 1)) {
+        s_since_ms = now;             /* not again while it turns */
+        turn(false, turned_cb);
+    } else if (only) {
         s_since_ms = now;             /* nothing else to show: try again later */
     } else {
         s_phase = SH_FADE_OUT;
@@ -535,6 +665,7 @@ static void step_cb(lv_timer_t *t)
     switch (s_phase) {
     case SH_OFF:
         if (now >= s_resume_ms) {
+            start_anywhere();
             next_photo();
         }
         break;
@@ -559,6 +690,8 @@ static void pane_gone_cb(lv_event_t *e)
     lv_timer_del(s_timer);
     s_timer = NULL;
     s_pane = NULL;
+    free(s_words);
+    s_words = NULL;
     s_phase = SH_OFF;
 }
 
@@ -596,7 +729,7 @@ void ui_slides_start(lv_obj_t *parent, idle_mode_t mode, void (*changed)(void))
     lv_obj_set_style_radius(s_strip, 0, 0);
     lv_obj_clear_flag(s_strip, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
     s_text = pane_label(F_20, 0xffffff);
-    lv_label_set_long_mode(s_text, LV_LABEL_LONG_DOT);
+    lv_label_set_long_mode(s_text, LV_LABEL_LONG_WRAP);   /* page_show() cuts it to fit */
     lv_obj_set_style_text_line_space(s_text, UISY(4), 0);
     s_from = pane_label(F_16, 0xffd166);
     isoms_flight_t none = { 0 };

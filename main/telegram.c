@@ -15,6 +15,7 @@
 #include "http_util.h"
 #include "isoms.h"
 #include "jpeg_dec.h"
+#include "lvgl_port.h"
 #include "settings.h"
 
 static const char *TAG = "telegram";
@@ -68,30 +69,124 @@ void telegram_status(char *out, int size)
     }
 }
 
-/* Display name of an approved sender from "id=Name, id=Name" */
-static bool sender_name(int64_t id, char *name, int size)
+/* ---------- approved senders: "id=Name, id=Name:minutes" ---------- */
+
+#define MIN_DEFAULT (ISOMS_FLIGHT_S / 60)
+
+typedef struct {
+    int64_t     id;
+    const char *name;                /* not terminated */
+    int         name_len;
+    int         minutes;
+    const char *body_end, *end;      /* without and with the minutes */
+} sender_t;
+
+/* The next one at or after *p, which moves on behind it */
+static bool sender_next(const char **p, sender_t *s)
+{
+    for (;;) {
+        *p += strspn(*p, " ,;\r\n");
+        if (**p == '\0') {
+            return false;
+        }
+        const char *at = *p, *end = at + strcspn(at, ",;\r\n");
+        *p = end;
+        char *num_end;
+        s->id = strtoll(at, &num_end, 10);
+        if (num_end == at) {
+            continue;
+        }
+        while (end[-1] == ' ') {
+            end--;
+        }
+        s->end = s->body_end = end;
+        s->minutes = MIN_DEFAULT;
+        const char *d = end;
+        while (d > num_end && isdigit((unsigned char)d[-1])) {
+            d--;
+        }
+        if (d < end && end - d <= 4 && d > num_end && d[-1] == ':') {
+            s->minutes = atoi(d);
+            s->minutes = s->minutes > TELEGRAM_MIN_MAX ? TELEGRAM_MIN_MAX : s->minutes;
+            s->body_end = d - 1;
+        }
+        s->name = num_end + strspn(num_end, " ");
+        if (s->name < s->body_end && *s->name == '=') {
+            s->name++;
+        }
+        s->name_len = s->name < s->body_end ? (int)(s->body_end - s->name) : 0;
+        return true;
+    }
+}
+
+static void sender_label(const sender_t *s, char *name, int size)
+{
+    char raw[48];
+    snprintf(raw, sizeof(raw), "%.*s", s->name_len, s->name);
+    if (isoms_clean_text(raw, name, size) == 0) {
+        strlcpy(name, "Family", (size_t)size);
+    }
+}
+
+static bool sender_at(int i, sender_t *s)
 {
     const char *p = settings_get()->tg_senders;
-    while (*p != '\0') {
-        p += strspn(p, " ,;\r\n");
-        size_t len = strcspn(p, ",;\r\n");
-        char *end;
-        long long v = strtoll(p, &end, 10);
-        if (end != p && v == id) {
-            char raw[48] = "";
-            end += strspn(end, " ");
-            if (*end == '=') {
-                end++;
-                snprintf(raw, sizeof(raw), "%.*s", (int)(p + len - end), end);
-            }
-            if (isoms_clean_text(raw, name, size) == 0) {
-                strlcpy(name, "Family", (size_t)size);
-            }
-            return true;
+    do {
+        if (!sender_next(&p, s)) {
+            return false;
         }
-        p += len;
+    } while (i-- > 0);
+    return true;
+}
+
+bool telegram_sender(int i, char *name, int size, int *minutes)
+{
+    sender_t s;
+    if (!sender_at(i, &s)) {
+        return false;
     }
-    return false;
+    sender_label(&s, name, size);
+    *minutes = s.minutes;
+    return true;
+}
+
+bool telegram_set_minutes(int i, int minutes)
+{
+    sender_t s;
+    char *list = settings_get()->tg_senders;
+    if (!sender_at(i, &s)) {
+        return false;
+    }
+    char num[16] = "";
+    if (minutes != MIN_DEFAULT) {
+        snprintf(num, sizeof(num), ":%d", minutes);
+    }
+    size_t at = (size_t)(s.body_end - list), from = (size_t)(s.end - list);
+    size_t tail = strlen(list + from) + 1, n = strlen(num);
+    if (at + n + tail > sizeof(settings_get()->tg_senders)) {
+        return false;
+    }
+    memmove(list + at + n, list + from, tail);
+    memcpy(list + at, num, n);
+    return true;
+}
+
+/* Display name and flight time of an approved sender */
+static bool sender_find(int64_t id, char *name, int size, int *minutes)
+{
+    sender_t s;
+    bool hit = false;
+    lvgl_port_lock(-1);              /* the screen may be changing a flight time */
+    const char *p = settings_get()->tg_senders;
+    while (!hit && sender_next(&p, &s)) {
+        hit = s.id == id;
+    }
+    if (hit) {
+        sender_label(&s, name, size);
+        *minutes = s.minutes;
+    }
+    lvgl_port_unlock();
+    return hit;
 }
 
 static esp_err_t api_call(const char *method, const cJSON *body, char *buf, size_t size)
@@ -129,14 +224,17 @@ static bool send_text(int64_t chat, int64_t reply_to, const char *text)
            err == ESP_ERR_HTTP_BASE + 403;
 }
 
-static void greet(int64_t chat, const char *name)
+static void greet(int64_t chat, const char *name, int minutes)
 {
-    char msg[320];
+    char msg[320], when[32] = " within a minute";
+    if (minutes > 0) {
+        snprintf(when, sizeof(when), ", %d minute%s later", minutes, minutes == 1 ? "" : "s");
+    }
     snprintf(msg, sizeof(msg),
              "Welcome aboard the Isoms airline, %s! Every message and photo you send here flies to " ISOMS_OWNER
-             " and stays sealed until it lands, %d minutes later.\n\n"
+             " and stays sealed until it lands%s.\n\n"
              "To send words with a photo, write them in the caption.",
-             name, ISOMS_FLIGHT_S / 60);
+             name, when);
     send_text(chat, 0, msg);
 }
 
@@ -265,19 +363,25 @@ static photo_res_t get_photo(const cJSON *sizes, size_t *len)
  * the caption: the others get it too. */
 static const char *album_caption(const cJSON *m, const char *caption)
 {
-    static char id[24], text[256];
+    static char id[24], *text;
     const cJSON *g = cJSON_GetObjectItem(m, "media_group_id");
     if (!cJSON_IsString(g)) {
         return caption;
     }
     if (strcmp(id, g->valuestring) != 0) {
         strlcpy(id, g->valuestring, sizeof(id));
-        text[0] = '\0';
+        free(text);
+        text = NULL;
     }
     if (caption[0] == '\0') {
-        return text;
+        return text != NULL ? text : "";
     }
-    strlcpy(text, caption, sizeof(text));
+    size_t n = strlen(caption) + 1;
+    free(text);
+    text = heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_8BIT);
+    if (text != NULL) {
+        memcpy(text, caption, n);
+    }
     return caption;
 }
 
@@ -298,7 +402,8 @@ static bool take_message(int64_t update_id, const cJSON *m)
     int64_t chat_id = (int64_t)id->valuedouble;
     int64_t msg_id = (int64_t)mid->valuedouble;
     char name[24];
-    if (!sender_name(chat_id, name, sizeof(name))) {
+    int minutes;
+    if (!sender_find(chat_id, name, sizeof(name), &minutes)) {
         const cJSON *fn = cJSON_GetObjectItem(chat, "first_name");
         stranger(chat_id, cJSON_IsString(fn) ? fn->valuestring : "");
         return true;
@@ -312,7 +417,7 @@ static bool take_message(int64_t update_id, const cJSON *m)
         t = album_caption(m, t);
     }
     if (t[0] == '/' && !pic) {
-        greet(chat_id, name);
+        greet(chat_id, name, minutes);
         return true;
     }
     size_t size = strlen(t) + 1;   /* cleaning never makes it longer */
@@ -329,8 +434,8 @@ static bool take_message(int64_t update_id, const cJSON *m)
         send_text(chat_id, msg_id,
                   "Isoms flights carry words and photos, no stickers, videos or emoji, and "
                   "no photos sent as a file. This one stayed at the gate.");
-    } else if (got == PHOTO_OK && isoms_add(name, clean, (int64_t)date->valuedouble, ISOMS_FLIGHT_S,
-                                            update_id, chat_id, msg_id,
+    } else if (got == PHOTO_OK && isoms_add(name, clean, (int64_t)date->valuedouble,
+                                            minutes * 60, update_id, chat_id, msg_id,
                                             jpg_len) != ISOMS_FAILED) {
         s_photo_fails = 0;
     } else {

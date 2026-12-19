@@ -240,6 +240,7 @@ static void handle_conn(int sock)
     req.body_left = req.content_len;
 
     httpd_method_t m = strcmp(method, "POST") == 0 ? HTTP_POST : HTTP_GET;
+    req.method = m;
     for (int i = 0; i < s_srv.n_routes; i++) {
         if (s_srv.routes[i].method == m &&
             strcmp(s_srv.routes[i].uri, uri) == 0) {

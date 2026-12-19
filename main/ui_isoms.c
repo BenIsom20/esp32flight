@@ -12,6 +12,7 @@
 #include "isoms.h"
 #include "lvgl_port.h"
 #include "settings.h"
+#include "telegram.h"
 #include "theme.h"
 #include "tilemap.h"
 #include "trip.h"
@@ -176,13 +177,6 @@ int ui_isoms_row_count(void)
     return s_rows_n;
 }
 
-static void font_if_changed(lv_obj_t *l, const lv_font_t *font)
-{
-    if (lv_obj_get_style_text_font(l, 0) != font) {
-        lv_obj_set_style_text_font(l, font, 0);
-    }
-}
-
 static void color_if_changed(lv_obj_t *l, lv_color_t c)
 {
     if (lv_obj_get_style_text_color(l, 0).full != c.full) {
@@ -190,10 +184,12 @@ static void color_if_changed(lv_obj_t *l, lv_color_t c)
     }
 }
 
+static char s_row_txt[ISOMS_ROWS][112];   /* what the info lines say in full */
+
 void ui_isoms_row_fill(int i, lv_obj_t *row)
 {
     const isoms_flight_t *f = &s_rows[i];
-    char buf[96], eta[32];
+    char buf[128], eta[32];
     lv_obj_clear_flag(row, LV_OBJ_FLAG_HIDDEN);
     bool down = f->state == ISOMS_LANDED, trip = trip_is(f->no);
 
@@ -205,11 +201,24 @@ void ui_isoms_row_fill(int i, lv_obj_t *row)
     color_if_changed(lv_obj_get_child(row, 1), down || trip ? COL_GOLD : COL_DIM);
 
     ui_isoms_eta_text(f, eta, sizeof(eta));
-    snprintf(buf, sizeof(buf), "%s  -  %s", f->no == TRIP_FOCUS ? "a loop over home" : f->sender,
-             down && trip ? "landed" : eta);
-    /* the plane rows use an ASCII font, a name may need more */
-    font_if_changed(lv_obj_get_child(row, 2), F_14);
-    set_text(lv_obj_get_child(row, 2), buf);
+    if (trip_is_cd(f->no)) {           /* the reason may be long: the time goes first */
+        const char *t = strncmp(eta, "lands in ", 9) == 0 ? eta + 9 : eta;
+        snprintf(buf, sizeof(buf), "%s  -  %s", down ? "landed" : t, trip_cd_reason(f->no));
+    } else {
+        snprintf(buf, sizeof(buf), "%s  -  %s", trip ? "a loop over home" : f->sender,
+                 down && trip ? "landed" : eta);
+    }
+    /* the plane rows use an ASCII font, a name may need more; one line only */
+    lv_obj_t *info = lv_obj_get_child(row, 2);
+    if (lv_obj_get_style_text_font(info, 0) != F_14) {
+        lv_obj_set_style_text_font(info, F_14, 0);
+        lv_label_set_long_mode(info, LV_LABEL_LONG_DOT);
+        lv_obj_set_size(info, UISX(220), lv_font_get_line_height(F_14));
+    }
+    if (strcmp(s_row_txt[i], buf) != 0) {     /* the label itself holds the dots */
+        strlcpy(s_row_txt[i], buf, sizeof(s_row_txt[i]));
+        lv_label_set_text(info, buf);
+    }
     /* which of several countdowns, below the word: beside it there is no room */
     lv_obj_t *nth = lv_obj_get_child(row, 3);
     lv_obj_add_flag(nth, LV_OBJ_FLAG_HIDDEN);
@@ -232,8 +241,13 @@ void ui_isoms_row_fill(int i, lv_obj_t *row)
 
 void ui_isoms_row_reset(lv_obj_t *row)
 {
-    font_if_changed(lv_obj_get_child(row, 2),
-                    UIFONT(&lv_font_montserrat_12, &lv_font_montserrat_8));
+    lv_obj_t *info = lv_obj_get_child(row, 2);
+    const lv_font_t *font = UIFONT(&lv_font_montserrat_12, &lv_font_montserrat_8);
+    if (lv_obj_get_style_text_font(info, 0) != font) {
+        lv_obj_set_style_text_font(info, font, 0);
+        lv_label_set_long_mode(info, LV_LABEL_LONG_WRAP);
+        lv_obj_set_size(info, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    }
     lv_img_set_zoom(lv_obj_get_child(row, 4), (uint16_t)(256 * UISY(40) / 90));
 }
 
@@ -600,7 +614,109 @@ void ui_isoms_open_flight(uint32_t no)
     ui_show_isoms(no, true);
 }
 
+/* ---- flight times: how long messages from each person take ---- */
+
+static const int16_t k_times[] = { 0, 1, 5, 10, 15, 30, 45, 60, 120, 240, 480, 720, 1440 };
+#define N_TIMES ((int)(sizeof(k_times) / sizeof(k_times[0])))
+
+static bool s_times_dirty;           /* second_cb() has them saved */
+
+static void settings_job(void)
+{
+    settings_save();
+}
+
+static void time_text(lv_obj_t *l, int min)
+{
+    if (min == 0) {
+        lv_label_set_text(l, "right away");
+    } else if (min < 60 || min % 60 != 0) {
+        lv_label_set_text_fmt(l, "%d min", min);
+    } else {
+        lv_label_set_text_fmt(l, "%d h", min / 60);
+    }
+}
+
+/* user data: sender i for the plus button, -1 - i for the minus button */
+static void time_step_cb(lv_event_t *e)
+{
+    int arg = (int)(intptr_t)lv_event_get_user_data(e);
+    int who = arg < 0 ? -1 - arg : arg, min, k;
+    char name[24];
+    if (!telegram_sender(who, name, sizeof(name), &min)) {
+        return;
+    }
+    if (arg >= 0) {                  /* the next step above, or below */
+        for (k = 0; k < N_TIMES - 1 && k_times[k] <= min; k++) {
+        }
+    } else {
+        for (k = N_TIMES - 1; k > 0 && k_times[k] >= min; k--) {
+        }
+    }
+    if (k_times[k] == min) {
+        return;
+    }
+    if (!telegram_set_minutes(who, k_times[k])) {
+        ui_notice("The list of senders in the settings is full. Shorten a name there first.");
+        return;
+    }
+    s_times_dirty = true;
+    time_text(lv_obj_get_child(lv_obj_get_parent(lv_event_get_current_target(e)), 1), k_times[k]);
+}
+
+static lv_obj_t *page_list(void);
+
+static void times_cb(lv_event_t *e)
+{
+    (void)e;
+    ov_new("Flight times", "For new messages. Add people in the settings, Integrations.", true);
+    lv_obj_t *box = page_list();
+    char name[24], from[40];
+    int min, n = 0;
+    for (; telegram_sender(n, name, sizeof(name), &min); n++) {
+        lv_obj_t *row = lv_obj_create(box);
+        plain(row);
+        lv_obj_set_size(row, LV_PCT(100), UISY(60));
+        lv_obj_set_style_radius(row, UISY(8), 0);
+        lv_obj_set_style_bg_color(row, COL_ROW, 0);
+        snprintf(from, sizeof(from), "From %s", name);
+        lv_obj_align(label(row, F_20, COL_TEXT, from), LV_ALIGN_LEFT_MID, UISX(14), 0);
+        lv_obj_t *t = label(row, F_20, COL_GOLD, "");
+        lv_obj_set_width(t, UISX(140));
+        lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(t, LV_ALIGN_RIGHT_MID, -UISX(86), 0);
+        time_text(t, min);
+        lv_obj_t *less = button(row, LV_SYMBOL_MINUS, F_16, COL_PANEL, COL_TEXT, time_step_cb,
+                                (void *)(intptr_t)(-1 - n));
+        lv_obj_set_size(less, UISX(64), UISY(46));
+        lv_obj_align(less, LV_ALIGN_RIGHT_MID, -UISX(234), 0);
+        lv_obj_t *more = button(row, LV_SYMBOL_PLUS, F_16, COL_PANEL, COL_TEXT, time_step_cb,
+                                (void *)(intptr_t)n);
+        lv_obj_set_size(more, UISX(64), UISY(46));
+        lv_obj_align(more, LV_ALIGN_RIGHT_MID, -UISX(14), 0);
+    }
+    if (n == 0) {
+        label(box, F_20, COL_DIM, "No one can send messages yet.");
+    }
+}
+
 /* ---- logbook page ---- */
+
+/* the scrolling column of rows below the header */
+static lv_obj_t *page_list(void)
+{
+    lv_obj_t *box = lv_obj_create(s_ov);
+    lv_obj_set_size(box, LV_HOR_RES, LV_VER_RES - HEAD_H);
+    lv_obj_set_pos(box, 0, HEAD_H);
+    lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
+    plain(box);
+    lv_obj_set_style_pad_all(box, UISY(10), 0);
+    lv_obj_set_style_pad_row(box, UISY(6), 0);
+    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
+    lv_obj_add_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(box, LV_DIR_VER);
+    return box;
+}
 
 static void book_row_cb(lv_event_t *e)
 {
@@ -616,17 +732,11 @@ void ui_isoms_open_logbook(void)
     }
     int n = isoms_list(all, ISOMS_MAX, false);
     ov_new("Logbook", "The Isoms airline", false);
+    lv_obj_t *times = button(s_ov, "Flight times", F_16, COL_PANEL, COL_TEXT, times_cb, NULL);
+    lv_obj_set_size(times, UISX(130), UISY(40));
+    lv_obj_align(times, LV_ALIGN_TOP_RIGHT, -UISX(76), UISY(8));
 
-    lv_obj_t *box = lv_obj_create(s_ov);
-    lv_obj_set_size(box, LV_HOR_RES, LV_VER_RES - HEAD_H);
-    lv_obj_set_pos(box, 0, HEAD_H);
-    lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
-    plain(box);
-    lv_obj_set_style_pad_all(box, UISY(10), 0);
-    lv_obj_set_style_pad_row(box, UISY(6), 0);
-    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
-    lv_obj_add_flag(box, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_scroll_dir(box, LV_DIR_VER);
+    lv_obj_t *box = page_list();
     if (n == 0) {
         label(box, F_20, COL_DIM, "No flights yet. Messages from the family arrive here.");
     }
@@ -800,6 +910,9 @@ static void second_cb(lv_timer_t *t)
 {
     (void)t;
     isoms_tick();
+    if (s_times_dirty && tilemap_worker_submit(settings_job)) {
+        s_times_dirty = false;
+    }
     uint32_t gen = isoms_generation();
     bool changed = gen != s_gen_seen;
     if (changed) {

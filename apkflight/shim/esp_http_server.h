@@ -39,6 +39,7 @@ typedef struct {
 #define HTTPD_500_INTERNAL_SERVER_ERROR 500
 
 struct httpd_req {
+    int    method;         /* httpd_method_t */
     size_t content_len;
     /* private */
     int   sock;
